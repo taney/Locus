@@ -4,21 +4,27 @@ import NetworkExtension
 struct RootView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
-    @State private var showSettings = false
+    @EnvironmentObject private var vpn: LoopbackVPNController
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var showSettings = ScreenshotDemo.openSettings
     @State private var showPlaces = false
 
     var body: some View {
         // Bottom chrome is a sibling overlay aligned to the bottom — no full-screen
         // Spacer layer that can steal / pass map taps through the tray.
-        ZStack(alignment: .bottom) {
-            MapHomeView()
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                MapHomeView()
 
-            BottomControlsView(
-                showSettings: $showSettings,
-                showPlaces: $showPlaces
-            )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+                BottomControlsView(
+                    showSettings: $showSettings,
+                    showPlaces: $showPlaces
+                )
+                .frame(maxWidth: chromeMaxWidth(for: geo.size))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -34,11 +40,28 @@ struct RootView: View {
         } message: {
             Text(session.lastError ?? "")
         }
+        .onAppear {
+            if ScreenshotDemo.openSettings || ScreenshotDemo.openCellular
+                || ProcessInfo.processInfo.arguments.contains("-locusScreenshotAbout") {
+                showSettings = true
+            }
+            vpn.refresh()
+        }
+    }
+
+    /// Unfolded iPhone Duo / regular width: keep the tray readable instead of
+    /// stretching edge to edge. Compact phones still use the full width.
+    private func chromeMaxWidth(for size: CGSize) -> CGFloat {
+        if horizontalSizeClass == .regular || size.width > 700 {
+            return min(560, size.width)
+        }
+        return size.width
     }
 }
 
 struct StatusBarView: View {
     @EnvironmentObject private var session: SpoofSession
+    @EnvironmentObject private var vpn: LoopbackVPNController
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var tunnelConnected = LocalDevVPN.isConnected
@@ -52,7 +75,7 @@ struct StatusBarView: View {
     private var display: Display {
         switch session.status {
         case .idle:
-            return tunnelConnected ? .notSpoofing : .connectVPN
+            return (tunnelConnected || vpn.isTunnelConnected) ? .notSpoofing : .connectVPN
         case .connecting:
             return .status("Connecting…")
         case .active:
@@ -83,7 +106,8 @@ struct StatusBarView: View {
     private var title: String {
         switch display {
         case .notSpoofing: return "Not Spoofing"
-        case .connectVPN: return "Connect LocalDevVPN"
+        case .connectVPN:
+            return vpn.mode == .builtIn ? "Connect loopback VPN" : "Connect LocalDevVPN"
         case .status(let text): return text
         }
     }
@@ -91,7 +115,9 @@ struct StatusBarView: View {
     var body: some View {
         Group {
             if case .connectVPN = display {
-                Button(action: LocalDevVPN.openOrInstall) {
+                Button {
+                    Task { await vpn.toggleConnection() }
+                } label: {
                     statusContent
                 }
                 .buttonStyle(.plain)
@@ -136,6 +162,10 @@ struct StatusBarView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(LocusTheme.accent)
+            } else if vpn.isTunnelConnected {
+                Image(systemName: "lock.shield.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(LocusTheme.statusGood)
             } else if case .active = session.status, let sim = session.simulated {
                 Text(String(format: "%.4f, %.4f", sim.latitude, sim.longitude))
                     .font(.caption.monospaced())
@@ -151,7 +181,8 @@ struct StatusBarView: View {
     }
 
     private func refreshTunnel() {
-        tunnelConnected = LocalDevVPN.isConnected
+        vpn.refreshExternal()
+        tunnelConnected = LocalDevVPN.isConnected || vpn.isTunnelConnected
     }
 }
 

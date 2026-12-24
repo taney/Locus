@@ -39,6 +39,20 @@ final class PairingStore: ObservableObject {
 
     init() {
         refresh()
+        if ScreenshotDemo.isEnabled, !hasPairingFile {
+            installScreenshotPlaceholder()
+        }
+    }
+
+    /// Simulator screenshots only: a placeholder plist so teleport UI can run
+    /// without a real RPPairing file. Never used on device unless the launch
+    /// argument is present.
+    private func installScreenshotPlaceholder() {
+        let placeholder = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>screenshot</key><true/></dict></plist>
+        """.data(using: .utf8)!
+        try? installPairingData(placeholder)
     }
 
     func refresh() {

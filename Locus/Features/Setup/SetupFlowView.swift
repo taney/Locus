@@ -1,11 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// First-run walkthrough: welcome → pairing → LocalDevVPN → map.
+/// First-run walkthrough: welcome → pairing → loopback VPN → map.
 /// Skipped when `SetupGate.isComplete` (see `LocusApp`).
 struct SetupFlowView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var session: SpoofSession
+    @EnvironmentObject private var vpn: LoopbackVPNController
 
     var onFinished: () -> Void
 
@@ -191,6 +192,9 @@ struct SetupFlowView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(AppVersion.aboutLine)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.tertiary)
                 }
                 .opacity(appear ? 1 : 0)
                 .offset(y: appear ? 0 : 12)
@@ -307,12 +311,14 @@ struct SetupFlowView: View {
                     .foregroundStyle(LocusTheme.accent)
 
                 VStack(spacing: 10) {
-                    Text(localDevVPNInstalled ? "Connect LocalDevVPN" : "One more app")
+                    Text(vpn.mode == .builtIn ? "Connect the loopback VPN" : (localDevVPNInstalled ? "Connect LocalDevVPN" : "One more app"))
                         .font(.title.weight(.bold))
 
-                    Text(localDevVPNInstalled
-                         ? "LocalDevVPN is installed. Open it to turn on the private tunnel Locus needs, then come back here."
-                         : "LocalDevVPN creates a private tunnel Locus uses to talk to your phone’s location system. Install it, turn it on, then you’re ready to teleport.")
+                    Text(vpn.mode == .builtIn
+                         ? "Locus can start a built-in loopback tunnel on this iPhone. If your signing certificate cannot run Network Extensions, switch to External VPN and use LocalDevVPN or AmneziaWG."
+                         : (localDevVPNInstalled
+                            ? "LocalDevVPN is installed. Open it to turn on the private tunnel Locus needs, then come back here."
+                            : "LocalDevVPN creates a private tunnel Locus uses to talk to your phone’s location system. Install it, turn it on, then you’re ready to teleport."))
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -320,14 +326,17 @@ struct SetupFlowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    if localDevVPNInstalled {
+                    if vpn.mode == .builtIn {
+                        tipRow(systemImage: "lock.shield.fill", title: "Built-in VPN", detail: "Tap Connect to start the on-device loopback tunnel (peer 10.7.0.1).")
+                        tipRow(systemImage: "arrow.triangle.2.circlepath", title: "Fallback", detail: "If the tunnel cannot start, switch to External VPN in Settings.")
+                    } else if localDevVPNInstalled {
                         tipRow(systemImage: "checkmark.circle.fill", title: "Installed", detail: "LocalDevVPN is on this iPhone.")
                         tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Tap below to open it and start the tunnel. You’ll bounce back to Locus.")
                     } else {
                         tipRow(systemImage: "arrow.down.app.fill", title: "Install", detail: "Get LocalDevVPN from the App Store.")
                         tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Open it and turn the VPN on. Leave the default IP alone.")
                     }
-                    tipRow(systemImage: "wifi", title: "First teleport on Wi‑Fi", detail: "Start your first teleport while on Wi‑Fi. After that, it can keep working on cellular.")
+                    tipRow(systemImage: "wifi", title: "Wi‑Fi or Cellular Connect", detail: "Start on Wi‑Fi, or use Cellular Connect on iOS 27.1+ so the developer tunnel can come up without Wi‑Fi.")
                 }
                 .padding(18)
                 .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -338,15 +347,19 @@ struct SetupFlowView: View {
 
             VStack(spacing: 12) {
                 Button {
-                    if localDevVPNInstalled {
+                    if vpn.mode == .builtIn {
+                        Task { await vpn.connectBuiltIn() }
+                    } else if localDevVPNInstalled {
                         LocalDevVPN.openInstalled()
                     } else {
                         LocalDevVPN.openAppStore()
                     }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
-                        Text(localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN")
+                        Image(systemName: vpn.mode == .builtIn || localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
+                        Text(vpn.mode == .builtIn
+                             ? (vpn.isTunnelConnected ? "Loopback VPN connected" : "Connect built-in VPN")
+                             : (localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN"))
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
