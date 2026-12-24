@@ -10,19 +10,35 @@ final class SmartConnectController: ObservableObject {
     @Published var loopbackReady = false
     @Published var isConnecting = false
     @Published var autoConnectOnLaunch = false
+    @Published var restorePreviousVPN = false
+    @Published var snapshot = NetworkSnapshot(
+        hadWiFi: false,
+        hadCellular: false,
+        vpnKind: .none,
+        utunAddress: nil,
+        shouldRestorePreviousVPN: false,
+        loopbackReachable: false
+    )
+    @Published var journalPhase: BootstrapPhase = .idle
+    @Published var needsHeal = false
 
     let pathObserver = NetworkPathObserver()
 
     private var handshakeInFlight = false
     private var lastConnectCallback: Date?
     private var didAutoConnect = false
+    private var didLaunchHeal = false
     private var pathCancellable: AnyCancellable?
+    private var activeSession: BootstrapSession?
 
     init() {
         let storedName = CellularConnectMachine.storedShortcutName()
         shortcutName = storedName
         machine.shortcutName = storedName
         autoConnectOnLaunch = SmartConnectMachine.autoConnectEnabled(hasPairingFile: false)
+        restorePreviousVPN = NetworkStateInspector.restorePreviousVPNEnabled()
+        activeSession = ConnectionJournal.load()
+        journalPhase = activeSession?.phase ?? .idle
         pathCancellable = pathObserver.$path.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -32,7 +48,8 @@ final class SmartConnectController: ObservableObject {
 
     var statusLabel: String {
         if isConnecting { return "Connecting…" }
-        return SmartConnectMachine.statusLabel(loopbackReady: loopbackReady, path: path)
+        if needsHeal { return "Needs Heal" }
+        return snapshot.badge
     }
 
     func refreshAutoConnectDefault(hasPairingFile: Bool) {
@@ -44,6 +61,11 @@ final class SmartConnectController: ObservableObject {
     func setAutoConnect(_ enabled: Bool) {
         autoConnectOnLaunch = enabled
         SmartConnectMachine.setAutoConnectEnabled(enabled)
+    }
+
+    func setRestorePreviousVPN(_ enabled: Bool) {
+        restorePreviousVPN = enabled
+        NetworkStateInspector.setRestorePreviousVPN(enabled)
     }
 
     func updateShortcutName(_ name: String) {
@@ -65,11 +87,16 @@ final class SmartConnectController: ObservableObject {
 
     func refreshLoopback(vpn: LoopbackVPNController) async {
         vpn.refreshExternal()
-        if vpn.isTunnelConnected || LocalDevVPN.isConnected {
-            loopbackReady = true
-            return
+        var probed = vpn.isTunnelConnected || LocalDevVPN.isConnected
+        if !probed {
+            probed = await LoopbackProbe.isReachable()
         }
-        loopbackReady = await LoopbackProbe.isReachable()
+        loopbackReady = probed
+        snapshot = NetworkStateInspector.snapshot(
+            loopbackReachable: probed,
+            path: path,
+            restorePreviousVPN: restorePreviousVPN
+        )
     }
 
     func autoConnectIfNeeded(
@@ -78,8 +105,70 @@ final class SmartConnectController: ObservableObject {
         pairing: PairingStore
     ) async {
         refreshAutoConnectDefault(hasPairingFile: pairing.hasPairingFile)
+        await healIfNeeded(vpn: vpn, session: session, pairing: pairing, afterKill: !didLaunchHeal)
+        didLaunchHeal = true
         guard autoConnectOnLaunch, pairing.hasPairingFile, !didAutoConnect else { return }
         didAutoConnect = true
+        if ConnectionJournal.load() == nil {
+            await connect(vpn: vpn, session: session, pairing: pairing)
+        }
+    }
+
+    func healIfNeeded(
+        vpn: LoopbackVPNController,
+        session: SpoofSession,
+        pairing: PairingStore,
+        afterKill: Bool
+    ) async {
+        await refreshLoopback(vpn: vpn)
+        guard var stored = ConnectionJournal.load(), ConnectionJournal.isUnfinished(stored) else {
+            needsHeal = false
+            return
+        }
+
+        if ConnectionJournal.shouldClearStale(session: stored, live: snapshot) {
+            stored.phase = .idle
+            ConnectionJournal.clear()
+            activeSession = nil
+            journalPhase = .idle
+            needsHeal = false
+            if autoConnectOnLaunch, pairing.hasPairingFile {
+                await connect(vpn: vpn, session: session, pairing: pairing)
+            }
+            return
+        }
+
+        if ConnectionJournal.shouldAutoHeal(session: stored, live: snapshot, afterKill: afterKill) {
+            needsHeal = true
+            statusMessage = "Cellular Data was left off. Restoring network…"
+            await runRestore(for: stored)
+            return
+        }
+
+        needsHeal = stored.phase == .failed
+        activeSession = stored
+        journalPhase = stored.phase
+    }
+
+    func restartAndHeal(
+        vpn: LoopbackVPNController,
+        session: SpoofSession,
+        pairing: PairingStore
+    ) async {
+        LocationEngine.reset()
+        if session.isSpoofing {
+            session.stop(pairing: pairing)
+        }
+        await refreshLoopback(vpn: vpn)
+        if let stored = ConnectionJournal.load(),
+           ConnectionJournal.shouldAutoHeal(session: stored, live: snapshot, afterKill: true) {
+            await runRestore(for: stored)
+        }
+        ConnectionJournal.clear()
+        activeSession = nil
+        journalPhase = .idle
+        needsHeal = false
+        machine.reset()
         await connect(vpn: vpn, session: session, pairing: pairing)
     }
 
@@ -99,6 +188,8 @@ final class SmartConnectController: ObservableObject {
         switch action {
         case .alreadyReady:
             machine.reset()
+            ConnectionJournal.clear()
+            journalPhase = .idle
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
         case .startVPNOnly:
             await startVPNOnly(vpn: vpn, session: session, pairing: pairing)
@@ -112,28 +203,123 @@ final class SmartConnectController: ObservableObject {
         if handshakeInFlight {
             return true
         }
-        if let lastConnectCallback, Date().timeIntervalSince(lastConnectCallback) < 1.5 {
+        if let lastConnectCallback, Date().timeIntervalSince(lastConnectCallback) < 1.0 {
             return true
         }
         lastConnectCallback = Date()
-        _ = machine.handleConnectURL(url)
+        let stage = CellularConnectMachine.connectStage(from: url)
         handshakeInFlight = true
         Task {
-            await refreshLoopback(vpn: vpn)
-            await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            await handleStage(stage, session: session, pairing: pairing, vpn: vpn)
             handshakeInFlight = false
         }
         return true
     }
 
     func handleBecameActive(session: SpoofSession, pairing: PairingStore, vpn: LoopbackVPNController) {
-        Task { await refreshLoopback(vpn: vpn) }
-        guard machine.handleReturnToApp() else { return }
-        guard !handshakeInFlight else { return }
-        handshakeInFlight = true
         Task {
-            await finishHandshake(session: session, pairing: pairing, requireArmed: true)
-            handshakeInFlight = false
+            await healIfNeeded(vpn: vpn, session: session, pairing: pairing, afterKill: false)
+            if machine.handleReturnToApp(), !handshakeInFlight {
+                handshakeInFlight = true
+                await handleStage("blinked", session: session, pairing: pairing, vpn: vpn)
+                handshakeInFlight = false
+            }
+        }
+    }
+
+    private func handleStage(
+        _ stage: String?,
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        await refreshLoopback(vpn: vpn)
+        var stored = ConnectionJournal.load() ?? activeSession
+
+        if stage == "done" {
+            if var stored {
+                stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .stageDone)
+                ConnectionJournal.clear()
+            }
+            activeSession = nil
+            journalPhase = .idle
+            needsHeal = false
+            await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            return
+        }
+
+        if stage == "blinked" || stored?.phase == .awaitingBlink {
+            if var stored {
+                stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .stageBlinked)
+                ConnectionJournal.save(stored)
+                activeSession = stored
+                journalPhase = stored.phase
+            }
+            let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
+            if connected {
+                if var stored = ConnectionJournal.load() {
+                    stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .daemonConnected)
+                    ConnectionJournal.save(stored)
+                    activeSession = stored
+                    journalPhase = stored.phase
+                    await runRestore(for: stored)
+                }
+            } else {
+                if var stored = ConnectionJournal.load() {
+                    stored.phase = .failed
+                    ConnectionJournal.save(stored)
+                    journalPhase = .failed
+                }
+                needsHeal = true
+                statusMessage = "Developer tunnel did not come up. Tap the status pill to heal."
+            }
+            return
+        }
+
+        _ = machine.handleConnectURL(URL(string: "locus://connect")!)
+        await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+    }
+
+    private func retryDaemon(
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async -> Bool {
+        statusMessage = "Connecting developer tunnel…"
+        let deadline = Date().addingTimeInterval(10)
+        var delay: UInt64 = 300_000_000
+        while Date() < deadline {
+            await refreshLoopback(vpn: vpn)
+            if loopbackReady {
+                await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+                if session.status == .active || loopbackReady {
+                    return true
+                }
+            }
+            try? await Task.sleep(nanoseconds: delay)
+            delay = min(delay + 200_000_000, 1_000_000_000)
+        }
+        return loopbackReady
+    }
+
+    private func runRestore(for session: BootstrapSession) async {
+        let action = ConnectionJournal.restoreAction(for: session.initialSnapshot)
+        var stored = session
+        stored.phase = .awaitingRestore
+        ConnectionJournal.save(stored)
+        journalPhase = .awaitingRestore
+        switch action {
+        case .restoreVPN:
+            launchShortcut(input: RestoreAction.restoreVPN.rawValue)
+            statusMessage = "Restoring previous VPN…"
+        case .restoreCellular:
+            launchShortcut(input: RestoreAction.restoreCellular.rawValue)
+            statusMessage = "Restoring Cellular Data…"
+        case .none:
+            stored.phase = .idle
+            ConnectionJournal.clear()
+            journalPhase = .idle
+            needsHeal = false
         }
     }
 
@@ -174,13 +360,20 @@ final class SmartConnectController: ObservableObject {
         session: SpoofSession,
         pairing: PairingStore
     ) async {
+        await refreshLoopback(vpn: vpn)
+        var journal = ConnectionJournal.makeSession(from: snapshot)
+        journal.phase = .awaitingBlink
+        ConnectionJournal.save(journal)
+        activeSession = journal
+        journalPhase = .awaitingBlink
+
         let pending = session.pin != nil || session.simulated != nil
         machine.begin(startBuiltInVPN: false, hasPendingTeleport: pending)
         if vpn.mode == .builtIn, !vpn.isTunnelConnected {
             _ = await vpn.connectBuiltIn()
         }
-        launchShortcut()
-        statusMessage = "Running \(shortcutName). Locus finishes the tunnel when the Shortcut returns."
+        launchShortcut(input: "phase1")
+        statusMessage = "Running \(shortcutName). Locus retries the daemon when the Shortcut returns."
     }
 
     private func finishHandshake(
@@ -211,7 +404,7 @@ final class SmartConnectController: ObservableObject {
             if session.status == .active {
                 machine.handshakeSucceeded()
                 loopbackReady = true
-                statusMessage = "Loopback Ready"
+                statusMessage = snapshot.badge
             } else {
                 let message = session.lastError ?? "Could not open the developer tunnel."
                 machine.handshakeFailed(message)
@@ -230,8 +423,8 @@ final class SmartConnectController: ObservableObject {
         }
     }
 
-    private func launchShortcut() {
-        guard let url = CellularConnectMachine.shortcutRunURL(name: shortcutName) else { return }
+    private func launchShortcut(input: String?) {
+        guard let url = CellularConnectMachine.shortcutRunURL(name: shortcutName, input: input) else { return }
         UIApplication.shared.open(url)
     }
 }

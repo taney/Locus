@@ -1,26 +1,27 @@
 # Locus Shortcuts
 
-These are Apple Shortcuts workflow plists for the Cellular Connect flow.
+`Locus-Cellular-Connect.shortcut` is the unified event-driven Shortcut. `Locus-OpenWrt-Handoff.shortcut` contains the same workflow so older links still import.
 
-| File | What it does |
+Locus passes Shortcut Input:
+
+| Input | Actions |
 | --- | --- |
-| `Locus-Cellular-Connect.shortcut` | Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect` → Wait 3s → Cellular Data On |
-| `Locus-OpenWrt-Handoff.shortcut` | Same sequence, then Wait 2s → Connect OpenWrt WireGuard (pick the profile on import) |
+| `phase1` or empty | Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked` |
+| `restore_cellular` | Cellular Data On → `locus://connect?stage=done` |
+| `restore_vpn` | Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done` |
+
+On import, answer the question **Choose your OpenWrt WireGuard VPN** once. Keep the imported name **Locus Cellular Connect**.
 
 ## Signed or unsigned
 
 This build environment has no iCloud / Apple ID session, so `shortcuts sign --mode anyone` failed with “you must be signed into iCloud.” The committed `.shortcut` files are **unsigned binary plists**.
 
-iOS 15+ normally refuses unsigned shortcut files. To import them:
-
-1. On a Mac signed into iCloud:
+iOS 15+ normally refuses unsigned shortcut files. Sign on a Mac that is signed into iCloud:
 
 ```bash
 shortcuts sign --mode anyone \
   --input shortcuts/Locus-Cellular-Connect.shortcut \
-  --output shortcuts/Locus-Cellular-Connect-signed.shortcut
+  --output Locus-Cellular-Connect.shortcut
 ```
 
-2. AirDrop or open the signed file on the iPhone, or share it with an iCloud link.
-
-After import, keep the shortcut name **Locus Cellular Connect** (or set the same name in Locus → Settings → Cellular Setup).
+Then AirDrop or open the signed file on the iPhone.

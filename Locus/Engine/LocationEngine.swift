@@ -60,6 +60,10 @@ enum LocationEngine {
         sessionActive = false
         return .success(())
     }
+
+    static func reset() {
+        sessionActive = false
+    }
 #else
     private static let queue = DispatchQueue(label: "com.chrismack.locus.location", qos: .userInitiated)
 
@@ -95,6 +99,11 @@ enum LocationEngine {
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
         return result
+    }
+
+    /// Drop any wedged DVT handles so Restart / Heal can start clean.
+    static func reset() {
+        queue.sync { cleanup() }
     }
 
     private static func cleanup() {

@@ -59,10 +59,9 @@ shortcuts sign --mode anyone \
   --output Locus-Cellular-Connect.shortcut
 ```
 
-- **Locus Cellular Connect** — blink Cellular Data, enable LocalDevVPN, return to Locus.
-- **Locus OpenWrt Handoff** — same blink, then connect your OpenWrt WireGuard profile.
+Import **Locus Cellular Connect**. It handles `phase1`, `restore_cellular`, and `restore_vpn`. On import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
 
-Settings → **Cellular Setup** can share the bundled files.
+If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 
 ## 5. Teleport
 

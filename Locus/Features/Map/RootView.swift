@@ -67,6 +67,8 @@ struct StatusBarView: View {
     @EnvironmentObject private var connect: SmartConnectController
     @Environment(\.scenePhase) private var scenePhase
 
+    @EnvironmentObject private var pairing: PairingStore
+
     private var title: String {
         switch session.status {
         case .idle:
@@ -88,12 +90,21 @@ struct StatusBarView: View {
         case .connecting, .reconnecting: return LocusTheme.statusWarn
         case .dropped: return LocusTheme.statusBad
         case .idle:
+            if connect.needsHeal { return LocusTheme.statusBad }
             return connect.loopbackReady ? LocusTheme.statusGood : Color.primary.opacity(0.55)
         }
     }
 
     var body: some View {
-        statusContent
+        Button {
+            if connect.needsHeal || session.status.isDropped {
+                Task { await connect.restartAndHeal(vpn: vpn, session: session, pairing: pairing) }
+            }
+        } label: {
+            statusContent
+        }
+        .buttonStyle(.plain)
+        .disabled(!(connect.needsHeal || session.status.isDropped))
             .onAppear { refreshTunnel() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { refreshTunnel() }
@@ -132,10 +143,10 @@ struct StatusBarView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-            } else {
-                Text(connect.path == .cellular ? "Cellular" : (connect.path == .wifi ? "Wi-Fi" : ""))
+            } else if connect.needsHeal {
+                Text("Heal")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LocusTheme.statusWarn)
             }
         }
         .padding(.horizontal, 14)

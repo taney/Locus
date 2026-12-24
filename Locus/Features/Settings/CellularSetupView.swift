@@ -16,7 +16,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cellular Connect")
                             .font(.title.weight(.bold))
-                        Text("On Cellular, Connect runs a Shortcut that blinks Cellular Data, enables the loopback VPN, and returns to Locus. Import a ready-made Shortcut below, or recreate it yourself.")
+                        Text("Import the unified Locus Cellular Connect Shortcut. Locus sends phase1, restore_cellular, or restore_vpn as Shortcut Input and waits for locus://connect?stage=blinked / stage=done.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -24,23 +24,22 @@ struct CellularSetupView: View {
 
                     VStack(alignment: .leading, spacing: 12) {
                         shareButton("Locus Cellular Connect", file: "Locus-Cellular-Connect.shortcut")
-                        shareButton("Locus OpenWrt Handoff", file: "Locus-OpenWrt-Handoff.shortcut")
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        step(1, "Set Cellular Data", "Off")
-                        step(2, "Open URL", "localdevvpn://enable")
-                        step(3, "Wait 2 seconds, then open", "locus://connect")
-                        step(4, "Wait 3 seconds, then Set Cellular Data", "On")
+                        step(1, "phase1", "Cellular Data Off → localdevvpn://enable → locus://connect?stage=blinked")
+                        step(2, "Locus", "Retries 10.7.0.1:62078 and the DVT handshake")
+                        step(3, "restore_cellular or restore_vpn", "Turns Cellular Data back on; restore_vpn also reconnects your WireGuard profile")
+                        step(4, "stage=done", "Locus marks the session idle")
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("OpenWrt handoff")
+                        Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("Locus OpenWrt Handoff uses the same blink, then waits 2 seconds and connects your OpenWrt WireGuard profile. On import, pick that VPN once.")
+                        Text("On import, pick your OpenWrt WireGuard profile once. Enable Restore Previous VPN in Settings if that tunnel should come back after the daemon connects.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }

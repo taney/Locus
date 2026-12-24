@@ -1,0 +1,149 @@
+import XCTest
+@testable import Locus
+
+final class ConnectionJournalTests: XCTestCase {
+    func testLocalLoopbackClassification() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "en0", address: "192.168.1.20", family: AF_INET),
+                InterfaceRecord(name: "utun4", address: "10.7.1.1", family: AF_INET),
+            ],
+            loopbackReachable: true,
+            restorePreviousVPN: false
+        )
+        XCTAssertEqual(snapshot.vpnKind, .localLoopback)
+        XCTAssertTrue(snapshot.hadWiFi)
+        XCTAssertEqual(snapshot.badge, "Wi-Fi • Loopback")
+    }
+
+    func testRemoteLoopbackClassification() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+                InterfaceRecord(name: "utun3", address: "10.8.0.2", family: AF_INET),
+            ],
+            loopbackReachable: true,
+            restorePreviousVPN: false
+        )
+        XCTAssertEqual(snapshot.vpnKind, .remoteLoopback)
+        XCTAssertTrue(snapshot.hadCellular)
+        XCTAssertEqual(snapshot.badge, "Cellular • OpenWrt VPN")
+    }
+
+    func testNoneClassification() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+            ],
+            loopbackReachable: false,
+            restorePreviousVPN: false
+        )
+        XCTAssertEqual(snapshot.vpnKind, .none)
+        XCTAssertEqual(snapshot.badge, "Cellular • No Loopback")
+    }
+
+    func testRemoteLoopbackRestoresVPN() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "utun2", address: "10.8.0.2", family: AF_INET),
+            ],
+            loopbackReachable: true,
+            restorePreviousVPN: true
+        )
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+        XCTAssertTrue(ConnectionJournal.shouldRestorePreviousVPN(snapshot))
+    }
+
+    func testNoInitialLoopbackRestoresCellularOnly() {
+        var snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+            ],
+            loopbackReachable: false,
+            restorePreviousVPN: false
+        )
+        snapshot.hadCellular = true
+        XCTAssertEqual(snapshot.vpnKind, .none)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreCellular)
+        XCTAssertFalse(ConnectionJournal.shouldRestorePreviousVPN(snapshot))
+    }
+
+    func testAutoHealAfterKillWhenCellularLeftOff() {
+        let initial = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: true,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        let session = BootstrapSession(
+            id: UUID(),
+            startedAt: Date().addingTimeInterval(-5),
+            phase: .awaitingBlink,
+            initialSnapshot: initial
+        )
+        let live = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: false,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        XCTAssertTrue(ConnectionJournal.shouldAutoHeal(session: session, live: live, afterKill: true))
+        XCTAssertFalse(ConnectionJournal.shouldAutoHeal(session: session, live: live, afterKill: false))
+    }
+
+    func testStaleSessionClearsWhenNetworkHealthy() {
+        let initial = NetworkSnapshot(
+            hadWiFi: true,
+            hadCellular: false,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        let session = BootstrapSession(
+            id: UUID(),
+            startedAt: Date().addingTimeInterval(-120),
+            phase: .awaitingBlink,
+            initialSnapshot: initial
+        )
+        let live = NetworkSnapshot(
+            hadWiFi: true,
+            hadCellular: false,
+            vpnKind: .localLoopback,
+            utunAddress: "10.7.1.1",
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: true
+        )
+        XCTAssertTrue(ConnectionJournal.shouldClearStale(session: session, live: live))
+    }
+
+    func testBlinkDaemonRestoreDoneTransitions() {
+        var phase = BootstrapPhase.idle
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .startBlink)
+        XCTAssertEqual(phase, .awaitingBlink)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .stageBlinked)
+        XCTAssertEqual(phase, .connectingDaemon)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .daemonConnected)
+        XCTAssertEqual(phase, .awaitingRestore)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .stageDone)
+        XCTAssertEqual(phase, .idle)
+    }
+
+    func testShortcutInputURLAndStageParsing() {
+        let url = CellularConnectMachine.shortcutRunURL(name: "Locus Cellular Connect", input: "restore_vpn")
+        let items = URLComponents(url: url!, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(items?.first(where: { $0.name == "text" })?.value, "restore_vpn")
+        XCTAssertEqual(
+            CellularConnectMachine.connectStage(from: URL(string: "locus://connect?stage=blinked")!),
+            "blinked"
+        )
+        XCTAssertEqual(
+            CellularConnectMachine.connectStage(from: URL(string: "locus://connect?stage=done")!),
+            "done"
+        )
+    }
+}

@@ -43,14 +43,28 @@ struct CellularConnectMachine: Equatable, Sendable {
         defaults.set(trimmed.isEmpty ? defaultShortcutName : trimmed, forKey: shortcutNameKey)
     }
 
-    static func shortcutRunURL(name: String) -> URL? {
+    static func shortcutRunURL(name: String, input: String? = nil) -> URL? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = trimmed.isEmpty ? defaultShortcutName : trimmed
         var components = URLComponents()
         components.scheme = "shortcuts"
         components.host = "run-shortcut"
-        components.queryItems = [URLQueryItem(name: "name", value: resolved)]
+        var items = [URLQueryItem(name: "name", value: resolved)]
+        if let input, !input.isEmpty {
+            items.append(URLQueryItem(name: "input", value: "text"))
+            items.append(URLQueryItem(name: "text", value: input))
+        }
+        components.queryItems = items
         return components.url
+    }
+
+    static func connectStage(from url: URL) -> String? {
+        guard isConnectURL(url) else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "stage" })?
+            .value?
+            .lowercased()
     }
 
     static let shortcutsAppURL = URL(string: "shortcuts://")!

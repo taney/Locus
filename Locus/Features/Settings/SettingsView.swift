@@ -68,6 +68,15 @@ struct SettingsView: View {
                         get: { connect.autoConnectOnLaunch },
                         set: { connect.setAutoConnect($0) }
                     ))
+                    Toggle("Restore Previous VPN", isOn: Binding(
+                        get: { connect.restorePreviousVPN },
+                        set: { connect.setRestorePreviousVPN($0) }
+                    ))
+                    Button {
+                        Task { await connect.restartAndHeal(vpn: vpn, session: session, pairing: pairing) }
+                    } label: {
+                        Label("Restart / Heal Connection", systemImage: "arrow.clockwise.circle")
+                    }
                     Picker("VPN mode", selection: Binding(
                         get: { vpn.mode },
                         set: { vpn.setMode($0) }
@@ -155,7 +164,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Cellular Data blink")
                 } footer: {
-                    Text("On Cellular with no loopback, Connect runs Locus Cellular Connect: Cellular Data Off → localdevvpn://enable → locus://connect → Cellular Data On. Import the ready-made Shortcut from Cellular Setup.")
+                    Text("Connect snapshots Wi-Fi, Cellular, and VPN first. The unified Shortcut blinks Cellular Data, returns at locus://connect?stage=blinked, then restores Cellular or the previous VPN. Restart / Heal recovers a stuck blink.")
                 }
 
                 Section("Privacy") {
