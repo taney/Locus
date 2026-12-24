@@ -20,7 +20,7 @@ enum CellularConnectPhase: Equatable, Sendable {
 /// so Locus arms a handshake, opens the user's Shortcut, and finishes DVT when
 /// the Shortcut returns via `locus://connect` or `scenePhase == .active`.
 struct CellularConnectMachine: Equatable, Sendable {
-    static let defaultShortcutName = "Locus Cellular Blink"
+    static let defaultShortcutName = "Locus Cellular Connect"
     static let shortcutNameKey = "locus.cellularShortcutName"
     static let connectHost = "connect"
     static let urlScheme = "locus"
@@ -91,6 +91,9 @@ struct CellularConnectMachine: Equatable, Sendable {
         if phase == .idle {
             // Cold open of locus://connect still attempts the handshake.
             phase = .handshaking
+            return true
+        }
+        if phase == .handshaking || phase == .succeeded {
             return true
         }
         return handleReturnToApp() || phase == .handshaking

@@ -1,10 +1,13 @@
 import SwiftUI
+import UIKit
 
 struct CellularSetupView: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var cellular: CellularConnectController
+    @EnvironmentObject private var connect: SmartConnectController
 
     @State private var shortcutName: String = CellularConnectMachine.storedShortcutName()
+    @State private var shareURL: URL?
+    @State private var showShare = false
 
     var body: some View {
         NavigationStack {
@@ -13,44 +16,50 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cellular Connect")
                             .font(.title.weight(.bold))
-                        Text("On iOS 27.1+, briefly turning Cellular Data off while the loopback VPN is connected lets remotepairingd / DVT come up without Wi‑Fi. iOS does not let third-party apps toggle Cellular Data, so Locus runs a 3-action Shortcut you create once.")
+                        Text("On Cellular, Connect runs a Shortcut that blinks Cellular Data, enables the loopback VPN, and returns to Locus. Import a ready-made Shortcut below, or recreate it yourself.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    VStack(alignment: .leading, spacing: 12) {
+                        shareButton("Locus Cellular Connect", file: "Locus-Cellular-Connect.shortcut")
+                        shareButton("Locus OpenWrt Handoff", file: "Locus-OpenWrt-Handoff.shortcut")
+                    }
+
                     VStack(alignment: .leading, spacing: 14) {
                         step(1, "Set Cellular Data", "Off")
-                        step(2, "Open Locus", "or open locus://connect")
-                        step(3, "Wait 4 seconds, then Set Cellular Data", "On")
+                        step(2, "Open URL", "localdevvpn://enable")
+                        step(3, "Wait 2 seconds, then open", "locus://connect")
+                        step(4, "Wait 3 seconds, then Set Cellular Data", "On")
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Shortcut name")
-                            .font(.subheadline.weight(.semibold))
-                        TextField("Locus Cellular Blink", text: $shortcutName)
-                            .textInputAutocapitalization(.words)
-                            .padding(12)
-                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Text("Default name is Locus Cellular Blink. Locus opens shortcuts://run-shortcut?name=…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("Create it in Shortcuts", systemImage: "square.stack.3d.up.fill")
+                        Text("OpenWrt handoff")
                             .font(.headline)
-                        Text("Open Shortcuts → + → add the three actions above, in order. Name the shortcut exactly as shown here. Then return to Locus and tap Cellular Connect.")
+                        Text("Locus OpenWrt Handoff uses the same blink, then waits 2 seconds and connects your OpenWrt WireGuard profile. On import, pick that VPN once.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
 
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Shortcut name")
+                            .font(.subheadline.weight(.semibold))
+                        TextField("Locus Cellular Connect", text: $shortcutName)
+                            .textInputAutocapitalization(.words)
+                            .padding(12)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Text("Default name is Locus Cellular Connect. Locus opens shortcuts://run-shortcut?name=…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
                     Button {
-                        cellular.updateShortcutName(shortcutName)
-                        cellular.openShortcutsApp()
+                        connect.updateShortcutName(shortcutName)
+                        connect.openShortcutsApp()
                     } label: {
                         Label("Open Apple Shortcuts", systemImage: "arrow.up.forward.app.fill")
                             .font(.headline)
@@ -71,13 +80,35 @@ struct CellularSetupView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
-                        cellular.updateShortcutName(shortcutName)
+                        connect.updateShortcutName(shortcutName)
                         dismiss()
                     }
                 }
             }
+            .sheet(isPresented: $showShare) {
+                if let shareURL {
+                    ShareSheet(items: [shareURL])
+                }
+            }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func shareButton(_ title: String, file: String) -> some View {
+        Button {
+            if let url = connect.bundledShortcutURL(named: file) {
+                shareURL = url
+                showShare = true
+            }
+        } label: {
+            Label("Import \(title)", systemImage: "square.and.arrow.down")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .locusGlass(.interactive, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
@@ -96,4 +127,14 @@ struct CellularSetupView: View {
             }
         }
     }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    var items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

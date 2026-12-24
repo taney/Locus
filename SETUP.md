@@ -1,6 +1,6 @@
 # Locus — install & first teleport
 
-This fork of [ChrisMack32/Locus](https://github.com/ChrisMack32/Locus) keeps the original pairing and teleport flow, and adds a built-in loopback VPN plus Cellular Connect.
+This fork of [ChrisMack32/Locus](https://github.com/ChrisMack32/Locus) keeps the original pairing and teleport flow, and adds a built-in loopback VPN plus one-tap Connect.
 
 Bundle ID: `co.taney.locus`
 
@@ -37,31 +37,32 @@ File pickers often break inside LiveContainer. Do one of the following:
 3. Generate an **RPPairing** file (not lockdown / SideStore `.mobiledevicepairing`).
 4. AirDrop / Share → Open in **Locus**, **Import**, or **Paste from clipboard**.
 
-## 3. Loopback VPN
+## 3. Connect
 
-### Built-in (default)
+Leave **Auto-Connect on Launch** on (the default after pairing), or tap **Connect** on the map.
 
-1. Open Locus → **Settings → Tunnel**.
-2. Leave **Built-in Loopback VPN** selected.
-3. Tap **Connect built-in VPN** and allow the VPN configuration if iOS asks.
-4. Status should read connected. Default peer IP is `10.7.0.1`.
+Locus then:
 
-If Locus says the tunnel is unavailable, your certificate likely lacks `packet-tunnel-provider`. Tap **Switch to External VPN**.
+1. Uses an existing loopback if `10.7.0.1` is already reachable.
+2. On Wi‑Fi, starts the built-in tunnel or LocalDevVPN.
+3. On Cellular, runs **Locus Cellular Connect**.
 
-### External VPN
+Advanced VPN mode stays in **Settings → Tunnel**. Default peer IP is `10.7.0.1`.
 
-Install [LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) or AmneziaWG, connect it (default tunnel IP `10.7.0.1`), then return to Locus.
+## 4. Import the Cellular Shortcut
 
-## 4. Cellular Connect (optional, iOS 27.1+)
+The files in [`shortcuts/`](shortcuts/) are **unsigned**. Sign on a Mac with iCloud, then import:
 
-Use this when you need the developer tunnel without Wi‑Fi:
+```bash
+shortcuts sign --mode anyone \
+  --input shortcuts/Locus-Cellular-Connect.shortcut \
+  --output Locus-Cellular-Connect.shortcut
+```
 
-1. Settings → **Cellular Setup**.
-2. In Apple Shortcuts, create **Locus Cellular Blink**:
-   1. Set Cellular Data → Off
-   2. Open Locus (or `locus://connect`)
-   3. Wait 4 seconds, then Set Cellular Data → On
-3. Back in Locus, tap **Cellular Connect**.
+- **Locus Cellular Connect** — blink Cellular Data, enable LocalDevVPN, return to Locus.
+- **Locus OpenWrt Handoff** — same blink, then connect your OpenWrt WireGuard profile.
+
+Settings → **Cellular Setup** can share the bundled files.
 
 ## 5. Teleport
 

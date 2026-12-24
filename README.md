@@ -38,9 +38,12 @@ Everything from upstream Locus, plus this fork’s additions:
 - Favorites & recents
 - First-run setup walkthrough
 - Fully on-device — no analytics, nothing uploaded
-- **Built-in loopback VPN** (`NEPacketTunnelProvider`) with live status and one-tap connect / disconnect
+- **One-tap Connect** that probes for an existing loopback, then uses Wi‑Fi VPN start or the Cellular Shortcut automatically
+- **Auto-Connect on Launch** (on by default once a pairing file is imported)
+- **Built-in loopback VPN** (`NEPacketTunnelProvider`) with live status
 - **External VPN fallback** for LocalDevVPN or AmneziaWG when the signing certificate cannot run Network Extensions
 - **Cellular Connect** Shortcut workflow for iOS 27.1+ (no Wi‑Fi required to start the daemon)
+- Ready-to-import Shortcut files in [`shortcuts/`](shortcuts/)
 - iOS 27 **Pair on this iPhone** (no computer)
 - iPhone Duo / resizable layouts: all orientations, `UIRequiresFullScreen = false`, size-class chrome
 
@@ -59,24 +62,48 @@ Settings can switch between **Built-in Loopback VPN** and **External VPN (LocalD
 
 The app bundle ID is `co.taney.locus` so this fork can sit next to upstream Locus (`com.chrismack.locus`) when both are sideloaded.
 
+### One-tap Connect
+
+The map screen has a single **Connect** button. Advanced VPN mode, Shortcut name, and setup guides live in Settings.
+
+When you open Locus (if **Auto-Connect on Launch** is on) or tap **Connect**:
+
+1. **Probe for an existing loopback** (`10.7.0.1:62078`, ~600 ms, plus the active tunnel route). If LocalDevVPN, built-in `LocusTunnel`, or an OpenWrt / SideStore loopback is already reachable, Locus connects immediately — no VPN prompt and no Shortcut.
+2. **Wi‑Fi, no loopback:** start the built-in tunnel if that mode is selected and entitled, otherwise open `localdevvpn://enable`. No Cellular blink.
+3. **Cellular, no loopback:** run **Locus Cellular Connect**, which blinks Cellular Data, enables LocalDevVPN, and returns through `locus://connect`.
+
+The status chip shows `Loopback Ready`, `Wi-Fi`, or `Cellular`. `locus://connect` is ignored if a handshake is already in flight.
+
 ### Cellular Connect (iOS 27.1+)
 
 On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is connected lets `remotepairingd` / DVT come up without Wi‑Fi. Cellular Data can then go back **on**.
 
-iOS has no public API for a third-party app to toggle Cellular Data, so Locus ships a first-class **Cellular Connect** workflow:
+iOS has no public API for a third-party app to toggle Cellular Data, so Locus runs a Shortcut:
 
-1. Starts the built-in loopback VPN (when that mode is selected)
-2. Arms an auto-handshake
-3. Opens a configurable Shortcut via `shortcuts://run-shortcut?name=<ShortcutName>` (default **Locus Cellular Blink**)
-4. When the Shortcut returns through `locus://connect` or the app becomes active, Locus establishes the DVT tunnel and applies any pending teleport
+1. Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut) (Settings → **Cellular Setup** can share the bundled file).
+2. Keep the imported name **Locus Cellular Connect**.
+3. Tap **Connect** on Cellular, or leave Auto-Connect on.
 
-Create this Shortcut once (Settings → **Cellular Setup** also shows the steps and can open Apple Shortcuts):
+Shortcut sequence:
 
-1. **Set Cellular Data** → Off  
-2. **Open Locus** (or open `locus://connect`)  
-3. **Wait 4 seconds**, then **Set Cellular Data** → On  
+1. Set Cellular Data → Off  
+2. Open URL `localdevvpn://enable`  
+3. Wait 2 seconds  
+4. Open URL `locus://connect`  
+5. Wait 3 seconds  
+6. Set Cellular Data → On  
 
-Name the Shortcut exactly `Locus Cellular Blink`, or change the name in Cellular Setup.
+**OpenWrt 2-stage handoff:** import [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut). It runs the same blink, then waits 2 seconds and connects your OpenWrt WireGuard profile. On import, pick that VPN once.
+
+**Shortcut signing:** the files in this repo are **unsigned** binary plists. `shortcuts sign --mode anyone` needs an iCloud login, which this build environment does not have. iOS 15+ usually refuses unsigned `.shortcut` files. Sign them on a Mac that is signed into iCloud, then AirDrop the signed file:
+
+```bash
+shortcuts sign --mode anyone \
+  --input shortcuts/Locus-Cellular-Connect.shortcut \
+  --output Locus-Cellular-Connect.shortcut
+```
+
+See [`shortcuts/README.md`](shortcuts/README.md).
 
 ### iPhone Duo
 
@@ -88,7 +115,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.0** (build **5**)
+Version: **1.1.1** (build **6**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -108,9 +135,9 @@ Locus uses the MIT-licensed [idevice](https://github.com/jkcoxson/idevice) FFI t
 
 **iOS 18–26:** import an **RPPairing** file once from [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases).
 
-Connect the built-in loopback VPN, or an external LocalDevVPN / AmneziaWG tunnel (default peer `10.7.0.1`), then teleport.
+Tap **Connect**. Locus uses an existing loopback if one is already up, starts the VPN on Wi‑Fi, or runs the Cellular Shortcut when needed. Then drop a pin and teleport.
 
-Start a teleport on Wi‑Fi, or use **Cellular Connect** on iOS 27.1+. After the developer tunnel is up, the session can keep working on cellular.
+After the developer tunnel is up, the session can keep working on cellular.
 
 ### Pokémon GO & similar games
 
@@ -160,6 +187,14 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.1 (6)
+
+- One-tap **Connect** and **Auto-Connect on Launch**
+- Smart flow: existing loopback → Wi‑Fi VPN start → Cellular Shortcut
+- Status chip: `Loopback Ready` / `Wi-Fi` / `Cellular`
+- Bundled Shortcut files for Cellular Connect and OpenWrt WireGuard handoff (unsigned; sign on a Mac with iCloud)
+- `locus://connect` ignores duplicate callbacks while a handshake is running
 
 ### 1.1.0 (5) — this fork
 

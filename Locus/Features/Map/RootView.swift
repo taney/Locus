@@ -5,6 +5,7 @@ struct RootView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showSettings = ScreenshotDemo.openSettings
     @State private var showPlaces = false
@@ -46,6 +47,7 @@ struct RootView: View {
                 showSettings = true
             }
             vpn.refresh()
+            Task { await connect.refreshLoopback(vpn: vpn) }
         }
     }
 
@@ -62,87 +64,53 @@ struct RootView: View {
 struct StatusBarView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var tunnelConnected = LocalDevVPN.isConnected
-
-    private enum Display {
-        case notSpoofing
-        case connectVPN
-        case status(String)
-    }
-
-    private var display: Display {
+    private var title: String {
         switch session.status {
         case .idle:
-            return (tunnelConnected || vpn.isTunnelConnected) ? .notSpoofing : .connectVPN
+            return connect.statusLabel
         case .connecting:
-            return .status("Connecting…")
+            return "Connecting…"
         case .active:
-            return .status("Spoofing")
+            return "Spoofing"
         case .reconnecting:
-            return .status("Reconnecting…")
+            return "Reconnecting…"
         case .dropped(let reason):
-            return .status(reason.isEmpty ? "Disconnected" : "Disconnected — \(reason)")
+            return reason.isEmpty ? "Disconnected" : "Disconnected — \(reason)"
         }
     }
 
     private var color: Color {
-        switch display {
-        case .notSpoofing:
-            return Color.primary.opacity(0.55)
-        case .connectVPN:
-            return LocusTheme.statusWarn
-        case .status:
-            switch session.status {
-            case .active: return LocusTheme.statusGood
-            case .connecting, .reconnecting: return LocusTheme.statusWarn
-            case .dropped: return LocusTheme.statusBad
-            case .idle: return Color.primary.opacity(0.55)
-            }
-        }
-    }
-
-    private var title: String {
-        switch display {
-        case .notSpoofing: return "Not Spoofing"
-        case .connectVPN:
-            return vpn.mode == .builtIn ? "Connect loopback VPN" : "Connect LocalDevVPN"
-        case .status(let text): return text
+        switch session.status {
+        case .active: return LocusTheme.statusGood
+        case .connecting, .reconnecting: return LocusTheme.statusWarn
+        case .dropped: return LocusTheme.statusBad
+        case .idle:
+            return connect.loopbackReady ? LocusTheme.statusGood : Color.primary.opacity(0.55)
         }
     }
 
     var body: some View {
-        Group {
-            if case .connectVPN = display {
-                Button {
-                    Task { await vpn.toggleConnection() }
-                } label: {
-                    statusContent
-                }
-                .buttonStyle(.plain)
-            } else {
-                statusContent
+        statusContent
+            .onAppear { refreshTunnel() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refreshTunnel() }
             }
-        }
-        .onAppear { refreshTunnel() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshTunnel() }
-        }
-        .onChange(of: session.status) { _, _ in
-            refreshTunnel()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
-            // LocalDevVPN connection changes show up here even though we don’t own the VPN.
-            refreshTunnel()
-        }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            .onChange(of: session.status) { _, _ in
                 refreshTunnel()
             }
-        }
+            .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+                refreshTunnel()
+            }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    refreshTunnel()
+                }
+            }
     }
 
     private var statusContent: some View {
@@ -158,20 +126,16 @@ struct StatusBarView: View {
 
             Spacer(minLength: 8)
 
-            if case .connectVPN = display {
-                Image(systemName: "lock.shield.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(LocusTheme.accent)
-            } else if vpn.isTunnelConnected {
-                Image(systemName: "lock.shield.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(LocusTheme.statusGood)
-            } else if case .active = session.status, let sim = session.simulated {
+            if case .active = session.status, let sim = session.simulated {
                 Text(String(format: "%.4f, %.4f", sim.latitude, sim.longitude))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+            } else {
+                Text(connect.path == .cellular ? "Cellular" : (connect.path == .wifi ? "Wi-Fi" : ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 14)
@@ -182,13 +146,15 @@ struct StatusBarView: View {
 
     private func refreshTunnel() {
         vpn.refreshExternal()
-        tunnelConnected = LocalDevVPN.isConnected || vpn.isTunnelConnected
+        Task { await connect.refreshLoopback(vpn: vpn) }
     }
 }
 
 struct BottomControlsView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
     @Binding var showSettings: Bool
     @Binding var showPlaces: Bool
 
@@ -265,6 +231,21 @@ struct BottomControlsView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                } else if !connect.loopbackReady {
+                    Button {
+                        Task { await connect.connect(vpn: vpn, session: session, pairing: pairing) }
+                    } label: {
+                        Text(connect.isConnecting ? "…" : "Connect")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.black)
+                            .frame(minWidth: 96)
+                            .padding(.vertical, 12)
+                            .padding(.horizontal, 10)
+                            .background(Capsule().fill(LocusTheme.accent))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(connect.isConnecting || session.isBusy)
                 } else {
                     Button {
                         guard let pin = session.pin else {

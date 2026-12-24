@@ -5,7 +5,7 @@ struct LocusApp: App {
     @StateObject private var session = SpoofSession()
     @StateObject private var pairing = PairingStore()
     @StateObject private var vpn = LoopbackVPNController()
-    @StateObject private var cellular = CellularConnectController()
+    @StateObject private var connect = SmartConnectController()
     @AppStorage(SetupGate.defaultsKey) private var setupComplete = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -30,7 +30,7 @@ struct LocusApp: App {
             .environmentObject(session)
             .environmentObject(pairing)
             .environmentObject(vpn)
-            .environmentObject(cellular)
+            .environmentObject(connect)
             .preferredColorScheme(.dark)
             .onOpenURL { url in
                 handleIncoming(url)
@@ -49,18 +49,24 @@ struct LocusApp: App {
                     setupComplete = true
                 }
                 vpn.refresh()
+                connect.refreshAutoConnectDefault(hasPairingFile: pairing.hasPairingFile)
+                if showMap, !ScreenshotDemo.isEnabled {
+                    Task {
+                        await connect.autoConnectIfNeeded(vpn: vpn, session: session, pairing: pairing)
+                    }
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     vpn.refresh()
-                    cellular.handleBecameActive(session: session, pairing: pairing)
+                    connect.handleBecameActive(session: session, pairing: pairing, vpn: vpn)
                 }
             }
         }
     }
 
     private func handleIncoming(_ url: URL) {
-        if cellular.handleOpenURL(url, session: session, pairing: pairing) {
+        if connect.handleOpenURL(url, session: session, pairing: pairing, vpn: vpn) {
             return
         }
         let ext = url.pathExtension.lowercased()

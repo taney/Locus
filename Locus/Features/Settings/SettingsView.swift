@@ -5,7 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var vpn: LoopbackVPNController
-    @EnvironmentObject private var cellular: CellularConnectController
+    @EnvironmentObject private var connect: SmartConnectController
     @Environment(\.dismiss) private var dismiss
 
     @State private var showImporter = false
@@ -64,6 +64,10 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Auto-Connect on Launch", isOn: Binding(
+                        get: { connect.autoConnectOnLaunch },
+                        set: { connect.setAutoConnect($0) }
+                    ))
                     Picker("VPN mode", selection: Binding(
                         get: { vpn.mode },
                         set: { vpn.setMode($0) }
@@ -131,26 +135,19 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Shortcut") {
-                        Text(cellular.shortcutName)
+                        Text(connect.shortcutName)
                             .foregroundStyle(.secondary)
                     }
-                    LabeledContent("Cellular Connect") {
-                        Text(cellularPhaseLabel)
+                    LabeledContent("Connect") {
+                        Text(connect.statusLabel)
                             .foregroundStyle(.secondary)
-                    }
-                    Button {
-                        Task {
-                            await cellular.start(vpn: vpn, session: session, pairing: pairing)
-                        }
-                    } label: {
-                        Label("Cellular Connect", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     Button {
                         showCellularSetup = true
                     } label: {
                         Label("Cellular Setup", systemImage: "list.number")
                     }
-                    if let status = cellular.statusMessage {
+                    if let status = connect.statusMessage {
                         Text(status)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -158,7 +155,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Cellular Data blink")
                 } footer: {
-                    Text("On iOS 27.1+, Cellular Connect starts the loopback VPN, arms the handshake, and runs your Shortcut: Set Cellular Data Off → Open Locus / locus://connect → Wait 4s → Set Cellular Data On.")
+                    Text("On Cellular with no loopback, Connect runs Locus Cellular Connect: Cellular Data Off → localdevvpn://enable → locus://connect → Cellular Data On. Import the ready-made Shortcut from Cellular Setup.")
                 }
 
                 Section("Privacy") {
@@ -239,7 +236,7 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showCellularSetup) {
                 CellularSetupView()
-                    .environmentObject(cellular)
+                    .environmentObject(connect)
             }
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
@@ -254,17 +251,6 @@ struct SettingsView: View {
                     vpn.refresh()
                 }
             }
-        }
-    }
-
-    private var cellularPhaseLabel: String {
-        switch cellular.machine.phase {
-        case .idle: return "Idle"
-        case .startingVPN: return "Starting VPN…"
-        case .armed: return "Armed — waiting for Shortcut"
-        case .handshaking: return "Connecting DVT…"
-        case .succeeded: return "Ready"
-        case .failed: return "Failed"
         }
     }
 }

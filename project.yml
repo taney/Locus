@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "1.1.1"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   Locus:
     type: application
@@ -27,6 +27,8 @@ targets:
         excludes:
           - "**/Info.plist"
       - path: Shared
+      - path: shortcuts
+        buildPhase: resources
       - path: AppIcon.icon
       - path: Vendor/idevice/module.modulemap
         buildPhase: none
@@ -40,8 +42,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.taney.locus
         PRODUCT_NAME: Locus
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "6"
         INFOPLIST_FILE: Locus/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Locus/Resources/Locus.entitlements
         CODE_SIGN_STYLE: Automatic
@@ -79,8 +81,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.taney.locus.tunnel
         PRODUCT_NAME: LocusTunnel
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "6"
         INFOPLIST_FILE: LocusTunnel/Info.plist
         CODE_SIGN_ENTITLEMENTS: LocusTunnel/LocusTunnel.entitlements
         CODE_SIGN_STYLE: Automatic

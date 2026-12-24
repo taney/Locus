@@ -11,7 +11,7 @@ final class CellularConnectMachineTests: XCTestCase {
                 .queryItems?
                 .first(where: { $0.name == "name" })?
                 .value,
-            "Locus Cellular Blink"
+            "Locus Cellular Connect"
         )
     }
 
