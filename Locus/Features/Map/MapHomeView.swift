@@ -180,6 +180,8 @@ struct MapHomeView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 2)
         .safeAreaPadding(.top, 8)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
     }
 
     private var searchBar: some View {

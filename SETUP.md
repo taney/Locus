@@ -1,10 +1,14 @@
 # Locus — install & first teleport
 
+This fork of [ChrisMack32/Locus](https://github.com/ChrisMack32/Locus) keeps the original pairing and teleport flow, and adds a built-in loopback VPN plus one-tap Connect.
+
+Bundle ID: `co.taney.locus`
+
 ## 1. Sideload the IPA
 
-Install the latest IPA from [Releases](https://github.com/ChrisMack32/Locus/releases) (or build from source) with Feather, SideStore, AltStore, Sideloadly, or LiveContainer.
+Install the IPA from this fork (or build from source) with Feather, SideStore, AltStore, Sideloadly, or LiveContainer.
 
-Bundle ID: `com.chrismack.locus`
+The built-in VPN extension (`LocusTunnel`) needs a signing certificate that includes the Network Extension packet-tunnel entitlement. If install or VPN start fails, open **Settings → Tunnel** and switch to **External VPN**.
 
 ### LiveContainer
 
@@ -33,10 +37,32 @@ File pickers often break inside LiveContainer. Do one of the following:
 3. Generate an **RPPairing** file (not lockdown / SideStore `.mobiledevicepairing`).
 4. AirDrop / Share → Open in **Locus**, **Import**, or **Paste from clipboard**.
 
-## 3. LocalDevVPN
+## 3. Connect
 
-Install [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044), connect it (default tunnel IP `10.7.0.1`).
+Leave **Auto-Connect on Launch** on (the default after pairing), or tap **Connect** on the map.
 
-## 4. Teleport
+Locus then:
 
-On Wi‑Fi: drop a pin → **Teleport**. Then joystick / routes / GPX work; the session can continue on cellular.
+1. Uses an existing loopback if `10.7.0.1` is already reachable.
+2. On Wi‑Fi, starts the built-in tunnel or LocalDevVPN.
+3. On Cellular, runs **Locus Cellular Connect**.
+
+Advanced VPN mode stays in **Settings → Tunnel**. Default peer IP is `10.7.0.1`.
+
+## 4. Import the Cellular Shortcut
+
+The files in [`shortcuts/`](shortcuts/) are **unsigned**. Sign on a Mac with iCloud, then import:
+
+```bash
+shortcuts sign --mode anyone \
+  --input shortcuts/Locus-Cellular-Connect.shortcut \
+  --output Locus-Cellular-Connect.shortcut
+```
+
+Import **Locus Cellular Connect**. It handles `phase1`, `restore_cellular`, and `restore_vpn`. On import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
+
+If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
+
+## 5. Teleport
+
+Drop a pin → **Teleport**. Then joystick / routes / GPX work. After the first successful tunnel handshake, the session can continue on cellular.

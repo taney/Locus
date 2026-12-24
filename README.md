@@ -1,15 +1,34 @@
+<p align="center">
+  <img src="docs/images/hero.png" alt="Locus hero showcase: map teleport, spoofing, and built-in VPN settings" width="920" />
+</p>
+
 # Locus
 
 Free and open-source iPhone location teleport. Tap the map, search a place, or drive a route — Locus injects coordinates through Apple’s **developer location service** into `locationd`, so Maps and other apps see the spoofed GPS (not just a Wi‑Fi lookup that outdoor GPS will overwrite).
 
+This repository is a fork of the official **[ChrisMack32/Locus](https://github.com/ChrisMack32/Locus)**. All upstream features, the `idevice` DVT location simulation engine, and iOS 27 on-device pairing are preserved. Credit and the MIT license stay with the original project.
+
 <p align="center">
-  <img src="docs/screenshots/map.png" alt="Locus map with spoof pin" width="180" />
-  <img src="docs/screenshots/spoofing.png" alt="Locus spoofing in 3D" width="180" />
-  <img src="docs/screenshots/joystick.png" alt="Locus joystick controls" width="180" />
-  <img src="docs/screenshots/route.png" alt="Locus route on map" width="180" />
+  <img src="docs/images/map.png" alt="Locus map with a pin at Apple Park" width="180" />
+  <img src="docs/images/spoofing.png" alt="Locus spoofing at Apple Park" width="180" />
+  <img src="docs/images/settings.png" alt="Locus Settings with built-in loopback VPN" width="180" />
+  <img src="docs/images/cellular-setup.png" alt="Locus Cellular Setup guide" width="180" />
 </p>
 
+## Credit
+
+| Project | Role |
+| --- | --- |
+| **[ChrisMack32/Locus](https://github.com/ChrisMack32/Locus)** | Original app, UI, pairing flow, and DVT teleport engine. This fork starts from that work. |
+| **[jkcoxson/idevice](https://github.com/jkcoxson/idevice)** | MIT-licensed FFI used for RPPairing, the developer tunnel, and DVT location simulation. |
+| **[jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN)** | Loopback packet-tunnel design this fork’s built-in VPN is modeled after (peer `10.7.0.1`, on-device rewrite, no external traffic). |
+| **[SiamSadik/LocalDevVPN](https://github.com/SiamSadik/LocalDevVPN)** | `/32` peer-route fix used so iOS 26.4+ / iOS 27 lockdown subnet checks do not treat the peer as an on-link LAN host. |
+
+Locus is an independent open-source project and is not affiliated with Mirage / Wapixel, Apple, or the LocalDevVPN authors beyond the credit above.
+
 ## Features
+
+Everything from upstream Locus, plus this fork’s additions:
 
 - One-tap teleport (map pin or place search)
 - Live joystick — walk / run / cycle / drive with light speed variation
@@ -19,12 +38,75 @@ Free and open-source iPhone location teleport. Tap the map, search a place, or d
 - Favorites & recents
 - First-run setup walkthrough
 - Fully on-device — no analytics, nothing uploaded
+- **One-tap Connect** that probes for an existing loopback, then uses Wi‑Fi VPN start or the Cellular Shortcut automatically
+- **Auto-Connect on Launch** (on by default once a pairing file is imported)
+- **Built-in loopback VPN** (`NEPacketTunnelProvider`) with live status
+- **External VPN fallback** for LocalDevVPN or AmneziaWG when the signing certificate cannot run Network Extensions
+- **Cellular Connect** Shortcut workflow for iOS 27.1+ (no Wi‑Fi required to start the daemon)
+- Ready-to-import Shortcut files in [`shortcuts/`](shortcuts/)
+- iOS 27 **Pair on this iPhone** (no computer)
+- iPhone Duo / resizable layouts: all orientations, `UIRequiresFullScreen = false`, size-class chrome
+
+## What this fork adds
+
+### Built-in loopback VPN
+
+Locus embeds `LocusTunnel.appex` (`co.taney.locus.tunnel`). The tunnel:
+
+- Assigns `10.7.1.1/32` on the utun
+- Routes only the peer `10.7.0.1/32`
+- Sets `excludedRoutes = [.default()]` so no external traffic enters the VPN
+- Swaps IPv4 source and destination so packets sent to the peer come back on-device
+
+Settings can switch between **Built-in Loopback VPN** and **External VPN (LocalDevVPN / AmneziaWG)**. If `NETunnelProviderManager` cannot load or start — common when the sideload certificate lacks `com.apple.developer.networking.networkextension` / `packet-tunnel-provider` — Locus shows a clear message and lets you switch to External VPN without breaking teleport.
+
+The app bundle ID is `co.taney.locus` so this fork can sit next to upstream Locus (`com.chrismack.locus`) when both are sideloaded.
+
+### Snapshot → event-driven Connect → smart revert
+
+The map screen has a single **Connect** button. The status pill shows a live badge such as `Wi-Fi • Loopback`, `Cellular • OpenWrt VPN`, or `Cellular • No Loopback`. Tap the pill when it says **Needs Heal**, or use Settings → **Restart / Heal Connection**.
+
+1. **Snapshot.** Before leaving the app, Locus records Wi‑Fi (`en0`), Cellular (`pdp_ip*`), and VPN/loopback (`utun*` plus the `10.7.0.1:62078` probe) in a persisted `BootstrapSession`.
+2. **Connect.** If a loopback is already reachable, Locus connects immediately. On Wi‑Fi with no loopback it starts the VPN only. On Cellular with no loopback it runs the unified Shortcut with input `phase1`.
+3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. Locus retries the lockdown probe and DVT handshake for up to 10 seconds instead of waiting on a blind timer.
+4. **Smart revert.** If a remote loopback VPN was already up (or **Restore Previous VPN** is on), Locus runs `restore_vpn` and puts that VPN back. If nothing was up, Locus runs `restore_cellular` when Cellular was on and **keeps LocalDevVPN**. The Shortcut finishes at `locus://connect?stage=done`.
+5. **Auto-heal.** The journal survives a force-kill. On launch or foreground, if Cellular was left off, Locus immediately runs the restore action. Sessions older than 90 seconds with a healthy network are cleared.
+
+### Cellular Connect (iOS 27.1+)
+
+On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is connected lets `remotepairingd` / DVT come up without Wi‑Fi.
+
+Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut). It is one Shortcut that reads Shortcut Input:
+
+- `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked`
+- `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
+- `restore_vpn`: Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`
+
+[`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. On import, pick the OpenWrt WireGuard profile once.
+
+**Shortcut signing:** the files in this repo are **unsigned** binary plists. `shortcuts sign --mode anyone` needs an iCloud login, which this build environment does not have. iOS 15+ usually refuses unsigned `.shortcut` files. Sign them on a Mac that is signed into iCloud, then AirDrop the signed file:
+
+```bash
+shortcuts sign --mode anyone \
+  --input shortcuts/Locus-Cellular-Connect.shortcut \
+  --output Locus-Cellular-Connect.shortcut
+```
+
+See [`shortcuts/README.md`](shortcuts/README.md).
+
+### iPhone Duo
+
+The app supports every orientation, does not set a full-screen compatibility lock, and sizes chrome from the available width so folded and unfolded layouts stay usable without a rotate button.
 
 ## Install
 
-See [SETUP.md](SETUP.md) for full steps. Grab a prebuilt IPA from [Releases](https://github.com/ChrisMack32/Locus/releases), or build from source below.
+See [SETUP.md](SETUP.md) for full steps.
 
-Bundle ID: `com.chrismack.locus`
+Bundle ID: `co.taney.locus`  
+Tunnel bundle ID: `co.taney.locus.tunnel`  
+Version: **1.1.2** (build **7**)
+
+Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
 ### LiveContainer
 
@@ -42,9 +124,9 @@ Locus uses the MIT-licensed [idevice](https://github.com/jkcoxson/idevice) FFI t
 
 **iOS 18–26:** import an **RPPairing** file once from [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases).
 
-Also install **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** (loopback tunnel, default `10.7.0.1`), then sideload Locus.
+Tap **Connect**. Locus uses an existing loopback if one is already up, starts the VPN on Wi‑Fi, or runs the Cellular Shortcut when needed. Then drop a pin and teleport.
 
-Start a teleport on Wi‑Fi first; the session can keep working on cellular afterward.
+After the developer tunnel is up, the session can keep working on cellular.
 
 ### Pokémon GO & similar games
 
@@ -58,7 +140,7 @@ Locus is for system-level teleporting. It isn’t a Pokémon GO client or an ant
 
 ## Build
 
-Building from source needs an Apple Developer account (free or paid) for code signing. The published IPA does **not** — just sideload it.
+Building from source needs an Apple Developer account for code signing. Network Extension entitlements generally need a paid team.
 
 1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) if needed: `brew install xcodegen`
 2. Set your **Team ID** in `project.yml` (`DEVELOPMENT_TEAM`), *or* pick your team under Xcode → Signing & Capabilities after generating the project.
@@ -77,6 +159,60 @@ xcodebuild -project Locus.xcodeproj -scheme Locus -configuration Release \
   -destination 'generic/platform=iOS' DEVELOPMENT_TEAM=YOUR_TEAM_ID build
 ```
 
+Unsigned Release build (what CI / this fork uses for the `.ipa`):
+
+```bash
+xcodegen generate
+xcodebuild -project Locus.xcodeproj -scheme Locus -configuration Release \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+Tests (Xcode 27.2):
+
+```bash
+xcodebuild -project Locus.xcodeproj -scheme Locus \
+  -destination 'platform=iOS Simulator,name=iPhone 27.2' \
+  CODE_SIGNING_ALLOWED=NO test
+```
+
+## Changelog
+
+### 1.1.2 (7)
+
+- Network snapshot of Wi‑Fi, Cellular, and VPN/loopback, with a live status badge
+- Persisted connect journal, smart revert, and auto-heal after a stuck blink or force-kill
+- Restart / Heal Connection from the status pill and Settings
+- Unified event-driven Shortcut (`phase1` / `restore_cellular` / `restore_vpn`) with `stage=blinked` and `stage=done`
+- Daemon handshake retries for up to 10 seconds after the blink
+
+### 1.1.1 (6)
+
+- One-tap **Connect** and **Auto-Connect on Launch**
+- Smart flow: existing loopback → Wi‑Fi VPN start → Cellular Shortcut
+- Status chip: `Loopback Ready` / `Wi-Fi` / `Cellular`
+- Bundled Shortcut files for Cellular Connect and OpenWrt WireGuard handoff (unsigned; sign on a Mac with iCloud)
+- `locus://connect` ignores duplicate callbacks while a handshake is running
+
+### 1.1.0 (5) — this fork
+
+- Built-in `NEPacketTunnelProvider` loopback VPN (`LocusTunnel`) with `/32` peer route and `excludedRoutes = [.default()]`
+- Settings toggle: Built-in Loopback VPN vs External VPN (LocalDevVPN / AmneziaWG), with entitlement / start-failure fallback
+- Live VPN status and one-tap connect / disconnect
+- Cellular Connect Shortcut workflow, `locus://connect`, and in-app Cellular Setup guide
+- iPhone Duo / all-orientation layout; version and build shown in Settings → About
+- Bundle ID `co.taney.locus` so the fork can install beside upstream Locus
+- Unit tests for tunnel routing, Cellular Connect state, and VPN fallback
+
+### Upstream
+
+See [ChrisMack32/Locus](https://github.com/ChrisMack32/Locus) for the original 1.0.x history (map teleport, joystick, routes, GPX, iOS 27 pairing, LocalDevVPN status).
+
 ## License
 
-MIT. `Vendor/idevice` contains the idevice FFI (MIT). Locus is an independent open-source project and is not affiliated with Mirage / Wapixel.
+MIT. See [LICENSE](LICENSE).
+
+- Original Locus: Copyright Locus contributors / [ChrisMack32/Locus](https://github.com/ChrisMack32/Locus)
+- `Vendor/idevice` contains the idevice FFI (MIT), [jkcoxson/idevice](https://github.com/jkcoxson/idevice)
+- Built-in tunnel behavior is modeled after [jkcoxson/LocalDevVPN](https://github.com/jkcoxson/LocalDevVPN) and [SiamSadik/LocalDevVPN](https://github.com/SiamSadik/LocalDevVPN); those projects keep their own licenses and names
+
+This fork does not rebrand or republish LocalDevVPN. It embeds a loopback tunnel so Locus can run without a second app when the signing certificate allows it.

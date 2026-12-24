@@ -1,5 +1,7 @@
 import Foundation
+#if !targetEnvironment(simulator)
 import idevice
+#endif
 import UIKit
 import UserNotifications
 import CoreLocation
@@ -126,7 +128,7 @@ final class PairOnDeviceService: ObservableObject {
         teardown()
         Self.postPlainNotification(
             title: "Locus paired",
-            body: "RPPairing is ready. Connect LocalDevVPN, then teleport."
+            body: "RPPairing is ready. Connect the loopback VPN, then teleport."
         )
     }
 
@@ -186,6 +188,12 @@ final class PairOnDeviceService: ObservableObject {
     }
 
     private static func runBlockingAccept(outputPath: String, box: PairCallbackBox) {
+#if targetEnvironment(simulator)
+        _ = outputPath
+        DispatchQueue.main.async {
+            box.owner?.handleFailure("On-device pairing needs a physical iPhone. Simulator builds keep the rest of Locus available for UI and tests.")
+        }
+#else
         let name = "Locus"
         let model = "Mac17,7"
 
@@ -253,6 +261,7 @@ final class PairOnDeviceService: ObservableObject {
 
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outputPath)
         DispatchQueue.main.async { box.owner?.handleSuccess() }
+#endif
     }
 }
 
@@ -282,6 +291,7 @@ final class PairCallbackBox: @unchecked Sendable {
     weak var owner: PairOnDeviceService?
 }
 
+#if !targetEnvironment(simulator)
 private func pinDisplayTrampoline(pin: UnsafePointer<CChar>?, context: UnsafeMutableRawPointer?) {
     guard let pin, let context else { return }
     let value = String(cString: pin)
@@ -329,3 +339,4 @@ private func connectedTrampoline(context: UnsafeMutableRawPointer?) {
     let box = Unmanaged<PairCallbackBox>.fromOpaque(context).takeUnretainedValue()
     DispatchQueue.main.async { box.owner?.handleConnected() }
 }
+#endif

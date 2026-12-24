@@ -1,5 +1,7 @@
 import Foundation
+#if !targetEnvironment(simulator)
 import idevice
+#endif
 
 enum LocationEngineError: LocalizedError {
     case invalidIP
@@ -15,7 +17,7 @@ enum LocationEngineError: LocalizedError {
         switch self {
         case .invalidIP: return "Tunnel IP is invalid. Check Settings → Tunnel IP (usually 10.7.0.1)."
         case .pairingRead: return "Could not read the RPPairing file. Generate one with idevice_pair in RPPairing mode."
-        case .tunnelCreate: return "Could not open the developer tunnel. Is LocalDevVPN connected on Wi‑Fi?"
+        case .tunnelCreate: return "Could not open the developer tunnel. Is the loopback VPN connected?"
         case .remoteServer: return "Connected to the tunnel but RemoteXPC handshake failed."
         case .simulationCreate: return "Could not open Apple’s location simulation service."
         case .locationSet: return "Failed to set simulated coordinates."
@@ -40,6 +42,29 @@ enum LocationEngineError: LocalizedError {
 
 /// Thin Swift wrapper around idevice’s DVT location simulation (injects into locationd).
 enum LocationEngine {
+#if targetEnvironment(simulator)
+    /// Simulator builds cannot link the device-only idevice FFI. Keep the same
+    /// API so UI, tests, and screenshots still exercise teleport state.
+    private static var sessionActive = false
+
+    static var isSessionActive: Bool { sessionActive }
+
+    static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
+        _ = (latitude, longitude, pairingPath, deviceIP)
+        sessionActive = true
+        return .success(())
+    }
+
+    static func clear() -> Result<Void, LocationEngineError> {
+        guard sessionActive else { return .failure(.notActive) }
+        sessionActive = false
+        return .success(())
+    }
+
+    static func reset() {
+        sessionActive = false
+    }
+#else
     private static let queue = DispatchQueue(label: "com.chrismack.locus.location", qos: .userInitiated)
 
     private static var adapter: OpaquePointer?
@@ -74,6 +99,11 @@ enum LocationEngine {
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
         return result
+    }
+
+    /// Drop any wedged DVT handles so Restart / Heal can start clean.
+    static func reset() {
+        queue.sync { cleanup() }
     }
 
     private static func cleanup() {
@@ -171,4 +201,5 @@ enum LocationEngine {
         }
         return ok
     }
+#endif
 }

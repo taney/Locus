@@ -4,11 +4,15 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var session: SpoofSession
+    @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
     @Environment(\.dismiss) private var dismiss
 
     @State private var showImporter = false
     @State private var showPairOnDevice = false
     @State private var showNameEasterEgg = false
+    @State private var showCellularSetup = ScreenshotDemo.openCellular
+    @State private var didScrollAbout = false
     @State private var tunnelIP = TunnelConfig.targetIP
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
     @Environment(\.scenePhase) private var scenePhase
@@ -18,14 +22,9 @@ struct SettingsView: View {
         return false
     }
 
-    private var appVersion: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-        return build.isEmpty ? short : "\(short) (\(build))"
-    }
-
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 Section {
                     Label {
@@ -65,35 +64,107 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Auto-Connect on Launch", isOn: Binding(
+                        get: { connect.autoConnectOnLaunch },
+                        set: { connect.setAutoConnect($0) }
+                    ))
+                    Toggle("Restore Previous VPN", isOn: Binding(
+                        get: { connect.restorePreviousVPN },
+                        set: { connect.setRestorePreviousVPN($0) }
+                    ))
+                    Button {
+                        Task { await connect.restartAndHeal(vpn: vpn, session: session, pairing: pairing) }
+                    } label: {
+                        Label("Restart / Heal Connection", systemImage: "arrow.clockwise.circle")
+                    }
+                    Picker("VPN mode", selection: Binding(
+                        get: { vpn.mode },
+                        set: { vpn.setMode($0) }
+                    )) {
+                        ForEach(VPNMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+
+                    LabeledContent("Status") {
+                        Text(vpn.statusLabel)
+                            .foregroundStyle(vpn.isTunnelConnected ? LocusTheme.statusGood : LocusTheme.statusWarn)
+                    }
+
+                    Button {
+                        Task { await vpn.toggleConnection() }
+                    } label: {
+                        Label(
+                            vpn.mode == .builtIn
+                                ? (vpn.builtInState.isConnected ? "Disconnect built-in VPN" : "Connect built-in VPN")
+                                : (localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN (App Store)"),
+                            systemImage: vpn.isTunnelConnected ? "lock.shield.fill" : "lock.shield"
+                        )
+                    }
+
+                    if let fallback = vpn.fallbackMessage {
+                        Text(fallback)
+                            .font(.footnote)
+                            .foregroundStyle(LocusTheme.statusWarn)
+                        Button("Switch to External VPN") {
+                            vpn.switchToExternalVPN()
+                        }
+                    }
+
                     TextField("Device tunnel IP", text: $tunnelIP)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit {
                             TunnelConfig.setTargetIP(tunnelIP)
                         }
-                    LabeledContent("Status") {
-                        Text(LocalDevVPN.isConnected ? "Connected" : "Not connected")
-                            .foregroundStyle(LocalDevVPN.isConnected ? LocusTheme.statusGood : LocusTheme.statusWarn)
-                    }
                     Button("Save tunnel IP") {
                         TunnelConfig.setTargetIP(tunnelIP)
                     }
-                    Button {
-                        if localDevVPNInstalled {
-                            LocalDevVPN.openInstalled()
-                        } else {
-                            LocalDevVPN.openAppStore()
+
+                    if vpn.mode == .external {
+                        Button {
+                            if localDevVPNInstalled {
+                                LocalDevVPN.openInstalled()
+                            } else {
+                                LocalDevVPN.openAppStore()
+                            }
+                        } label: {
+                            Label(
+                                localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN (App Store)",
+                                systemImage: localDevVPNInstalled ? "lock.shield.fill" : "arrow.down.app.fill"
+                            )
                         }
-                    } label: {
-                        Label(
-                            localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN (App Store)",
-                            systemImage: localDevVPNInstalled ? "lock.shield.fill" : "arrow.down.app.fill"
-                        )
                     }
                 } header: {
                     Text("Tunnel")
                 } footer: {
-                    Text("Connect LocalDevVPN before teleporting. Default tunnel IP is 10.7.0.1. Start a spoof on Wi‑Fi first; it can keep working on cellular afterward.")
+                    Text("Built-in Loopback VPN routes only \(TunnelConfig.defaultIP)/32 on this iPhone — no external traffic. If this signing certificate lacks the Network Extension entitlement, switch to External VPN. Default tunnel IP is 10.7.0.1.")
+                }
+
+                Section {
+                    LabeledContent("Shortcut") {
+                        Text(connect.shortcutName)
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Connect") {
+                        Text(connect.statusLabel)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        showCellularSetup = true
+                    } label: {
+                        Label("Cellular Setup", systemImage: "list.number")
+                    }
+                    if let status = connect.statusMessage {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Cellular Data blink")
+                } footer: {
+                    Text("Connect snapshots Wi-Fi, Cellular, and VPN first. The unified Shortcut blinks Cellular Data, returns at locus://connect?stage=blinked, then restores Cellular or the previous VPN. Restart / Heal recovers a stuck blink.")
                 }
 
                 Section("Privacy") {
@@ -103,9 +174,16 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("Version", value: appVersion)
+                    LabeledContent("Version", value: AppVersion.marketing)
+                        .id("about")
+                    LabeledContent("Build", value: AppVersion.build)
+                    Text(AppVersion.aboutLine)
+                        .font(.headline)
                     LabeledContent("Engine", value: "idevice DVT location simulation")
-                    Text("Locus is free and open source (MIT). Location injection uses the MIT-licensed idevice FFI.")
+                    Text("This app is a fork of Locus by ChrisMack32. Location injection uses the MIT-licensed idevice FFI (jkcoxson/idevice). The built-in loopback tunnel is modeled after LocalDevVPN by jkcoxson and SiamSadik.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Locus is free and open source (MIT). Fully on-device — no analytics.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -125,6 +203,15 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
+            }
+            .onAppear {
+                if ProcessInfo.processInfo.arguments.contains("-locusScreenshotAbout"), !didScrollAbout {
+                    didScrollAbout = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        withAnimation { proxy.scrollTo("about", anchor: .top) }
+                    }
+                }
+            }
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -156,12 +243,21 @@ struct SettingsView: View {
             .fullScreenCover(isPresented: $showNameEasterEgg) {
                 LocusEasterEggView()
             }
+            .sheet(isPresented: $showCellularSetup) {
+                CellularSetupView()
+                    .environmentObject(connect)
+            }
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
+                vpn.refresh()
+                if ScreenshotDemo.openCellular {
+                    showCellularSetup = true
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     localDevVPNInstalled = LocalDevVPN.isInstalled
+                    vpn.refresh()
                 }
             }
         }
