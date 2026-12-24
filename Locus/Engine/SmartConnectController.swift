@@ -8,6 +8,7 @@ final class SmartConnectController: ObservableObject {
     @Published var shortcutName: String
     @Published var statusMessage: String?
     @Published var loopbackReady = false
+    @Published var loopbackPathReady = false
     @Published var isConnecting = false
     @Published var autoConnectOnLaunch = false
     @Published var restorePreviousVPN = false
@@ -87,13 +88,14 @@ final class SmartConnectController: ObservableObject {
 
     func refreshLoopback(vpn: LoopbackVPNController) async {
         vpn.refreshExternal()
-        var probed = vpn.isTunnelConnected || LocalDevVPN.isConnected
-        if !probed {
-            probed = await LoopbackProbe.isReachable()
-        }
-        loopbackReady = probed
+        let outcome = await LoopbackProbe.probe()
+        // Path can be up (OpenWrt RST / local VPN) while remotepairingd is asleep.
+        loopbackPathReady = outcome.pathReady
+            || LocalDevVPN.isConnected
+            || vpn.builtInState.isConnected
+        loopbackReady = outcome.daemonReady
         snapshot = NetworkStateInspector.snapshot(
-            loopbackReachable: probed,
+            loopbackReachable: loopbackPathReady,
             path: path,
             restorePreviousVPN: restorePreviousVPN
         )
@@ -183,7 +185,7 @@ final class SmartConnectController: ObservableObject {
         defer { isConnecting = false }
 
         await refreshLoopback(vpn: vpn)
-        let action = SmartConnectMachine.decide(loopbackReachable: loopbackReady, path: path)
+        let action = SmartConnectMachine.decide(daemonReady: loopbackReady, path: path)
 
         switch action {
         case .alreadyReady:
@@ -292,14 +294,17 @@ final class SmartConnectController: ObservableObject {
             await refreshLoopback(vpn: vpn)
             if loopbackReady {
                 await finishHandshake(session: session, pairing: pairing, requireArmed: false)
-                if session.status == .active || loopbackReady {
+                if session.status == .active {
+                    return true
+                }
+                if session.pin == nil, session.simulated == nil, loopbackReady {
                     return true
                 }
             }
             try? await Task.sleep(nanoseconds: delay)
             delay = min(delay + 200_000_000, 1_000_000_000)
         }
-        return loopbackReady
+        return loopbackReady && (session.status == .active || session.pin == nil)
     }
 
     private func runRestore(for session: BootstrapSession) async {
@@ -349,6 +354,8 @@ final class SmartConnectController: ObservableObject {
 
         if loopbackReady {
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+        } else if path == .cellular {
+            await runCellularShortcut(vpn: vpn, session: session, pairing: pairing)
         } else {
             statusMessage = vpn.fallbackMessage
                 ?? "Loopback is not ready yet. If the VPN prompt appeared, allow it, then tap Connect again."
@@ -369,11 +376,20 @@ final class SmartConnectController: ObservableObject {
 
         let pending = session.pin != nil || session.simulated != nil
         machine.begin(startBuiltInVPN: false, hasPendingTeleport: pending)
-        if vpn.mode == .builtIn, !vpn.isTunnelConnected {
+        // OpenWrt already reflects 10.7.0.1. Keep that VPN; only blink Cellular
+        // so remotepairingd can wake. Starting built-in / LocalDevVPN would
+        // steal the single iOS VPN slot.
+        let keepRemoteVPN = snapshot.vpnKind == .remoteLoopback
+            || LocalDevVPN.isRemoteVPNRouteToPeer
+        if !keepRemoteVPN, vpn.mode == .builtIn, !vpn.builtInState.isConnected {
             _ = await vpn.connectBuiltIn()
         }
-        launchShortcut(input: "phase1")
-        statusMessage = "Running \(shortcutName). Locus retries the daemon when the Shortcut returns."
+        launchShortcut(input: keepRemoteVPN
+            ? CellularConnectMachine.phase1KeepVPNInput
+            : CellularConnectMachine.phase1Input)
+        statusMessage = keepRemoteVPN
+            ? "Running \(shortcutName) (keeping OpenWrt VPN). Locus retries the daemon when the Shortcut returns."
+            : "Running \(shortcutName). Locus retries the daemon when the Shortcut returns."
     }
 
     private func finishHandshake(
@@ -413,10 +429,12 @@ final class SmartConnectController: ObservableObject {
             return
         }
 
-        if loopbackReady || LocalDevVPN.isConnected {
+        if loopbackReady {
             machine.handshakeSucceeded()
-            loopbackReady = true
-            statusMessage = "Loopback Ready. Drop a pin and teleport."
+            statusMessage = "Developer tunnel ready. Drop a pin and teleport."
+        } else if loopbackPathReady {
+            machine.handshakeFailed("Loopback path is up, but remotepairingd is not listening. On cellular, tap Connect to blink Cellular Data.")
+            statusMessage = "Loopback path is up, but remotepairingd is not listening. On cellular, tap Connect to blink Cellular Data."
         } else {
             machine.handshakeFailed("Loopback tunnel is not connected.")
             statusMessage = "Loopback tunnel is not connected."

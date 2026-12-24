@@ -37,10 +37,13 @@ final class LoopbackVPNController: ObservableObject {
         switch mode {
         case .builtIn:
             if builtInState.isConnected { return "Built-in VPN connected" }
-            if LocalDevVPN.isConnected { return "Loopback tunnel connected" }
+            if LocalDevVPN.isConnected { return "Local loopback connected" }
+            if LocalDevVPN.isRemoteVPNRouteToPeer { return "OpenWrt VPN path up" }
             return builtInState.label
         case .external:
-            return LocalDevVPN.isConnected ? "External VPN connected" : "External VPN not connected"
+            if LocalDevVPN.isConnected { return "External VPN connected" }
+            if LocalDevVPN.isRemoteVPNRouteToPeer { return "OpenWrt VPN path up" }
+            return "External VPN not connected"
         }
     }
 
@@ -106,7 +109,7 @@ final class LoopbackVPNController: ObservableObject {
             builtInState = Self.map(manager.connection.status)
             // Give the extension a moment to come up.
             for _ in 0..<20 {
-                if manager.connection.status == .connected || LocalDevVPN.isConnected {
+                if manager.connection.status == .connected {
                     builtInState = .connected
                     fallbackMessage = nil
                     return true
@@ -114,7 +117,7 @@ final class LoopbackVPNController: ObservableObject {
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
             builtInState = Self.map(manager.connection.status)
-            if builtInState.isConnected || LocalDevVPN.isConnected {
+            if builtInState.isConnected {
                 fallbackMessage = nil
                 return true
             }

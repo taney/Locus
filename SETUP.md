@@ -43,9 +43,9 @@ Leave **Auto-Connect on Launch** on (the default after pairing), or tap **Connec
 
 Locus then:
 
-1. Uses an existing loopback if `10.7.0.1` is already reachable.
+1. Uses an existing developer daemon if `10.7.0.1:49152` already accepts connections.
 2. On Wi‑Fi, starts the built-in tunnel or LocalDevVPN.
-3. On Cellular, runs **Locus Cellular Connect**.
+3. On Cellular, runs **Locus Cellular Connect** even if OpenWrt VPN is already up. A green OpenWrt badge only means the WireGuard path exists; `remotepairingd` still has to wake.
 
 Advanced VPN mode stays in **Settings → Tunnel**. Default peer IP is `10.7.0.1`.
 
@@ -59,7 +59,7 @@ shortcuts sign --mode anyone \
   --output Locus-Cellular-Connect.shortcut
 ```
 
-Import **Locus Cellular Connect**. It handles `phase1`, `restore_cellular`, and `restore_vpn`. On import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
+Import **Locus Cellular Connect**. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. Re-import after updating Locus so OpenWrt can stay connected during the cellular blink. On import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
 
 If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 

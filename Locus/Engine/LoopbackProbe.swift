@@ -1,32 +1,51 @@
 import Foundation
 import Network
 
+/// Result of probing `10.7.0.1` for the developer tunnel.
+///
+/// A TCP reset / refuse means the loopback *path* works (OpenWrt reflected the
+/// packet, or a local VPN did) but `remotepairingd` is not listening — the
+/// usual cellular-only case. Only `.daemonReady` means Teleport can succeed.
+enum LoopbackProbeOutcome: Equatable, Sendable {
+    case daemonReady
+    case pathOnly
+    case unreachable
+
+    var pathReady: Bool { self != .unreachable }
+    var daemonReady: Bool { self == .daemonReady }
+}
+
 enum LoopbackProbe {
-    /// Fast reachability check: existing tunnel route, then TCP to lockdown
-    /// (`10.7.0.1:62078`) with a ~600 ms timeout. Connection refused still
-    /// means the peer is on the loopback path.
+    /// Probe RemotePairing (`10.7.0.1:49152`). Do **not** treat a local or
+    /// OpenWrt route as success, and do **not** treat RST/refuse as daemon-ready.
+    static func probe(
+        host: String = TunnelConfig.targetIP,
+        port: UInt16 = SmartConnectMachine.probePort,
+        timeout: TimeInterval = SmartConnectMachine.probeTimeout
+    ) async -> LoopbackProbeOutcome {
+        await tcpProbe(host: host, port: port, timeout: timeout)
+    }
+
+    /// True only when `remotepairingd` accepts the TCP handshake.
     static func isReachable(
         host: String = TunnelConfig.targetIP,
         port: UInt16 = SmartConnectMachine.probePort,
         timeout: TimeInterval = SmartConnectMachine.probeTimeout
     ) async -> Bool {
-        if LocalDevVPN.isConnected {
-            return true
-        }
-        return await tcpReachable(host: host, port: port, timeout: timeout)
+        await probe(host: host, port: port, timeout: timeout).daemonReady
     }
 
-    static func tcpReachable(host: String, port: UInt16, timeout: TimeInterval) async -> Bool {
+    static func tcpProbe(host: String, port: UInt16, timeout: TimeInterval) async -> LoopbackProbeOutcome {
         await withCheckedContinuation { continuation in
             let connection = NWConnection(
                 host: NWEndpoint.Host(host),
-                port: NWEndpoint.Port(rawValue: port) ?? 62078,
+                port: NWEndpoint.Port(rawValue: port) ?? 49152,
                 using: .tcp
             )
             let lock = NSLock()
             var finished = false
 
-            func finish(_ value: Bool) {
+            func finish(_ value: LoopbackProbeOutcome) {
                 lock.lock()
                 defer { lock.unlock() }
                 guard !finished else { return }
@@ -38,12 +57,12 @@ enum LoopbackProbe {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    finish(true)
+                    finish(.daemonReady)
                 case .failed(let error), .waiting(let error):
-                    if isPeerReachable(error) {
-                        finish(true)
+                    if isDaemonAsleep(error) {
+                        finish(.pathOnly)
                     } else if case .failed = state {
-                        finish(false)
+                        finish(.unreachable)
                     }
                 default:
                     break
@@ -51,16 +70,26 @@ enum LoopbackProbe {
             }
             connection.start(queue: DispatchQueue.global(qos: .userInitiated))
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
-                finish(false)
+                finish(.unreachable)
             }
         }
     }
 
-    static func isPeerReachable(_ error: NWError) -> Bool {
+    /// Kept for older call sites that only needed a boolean path check.
+    static func tcpReachable(host: String, port: UInt16, timeout: TimeInterval) async -> Bool {
+        await tcpProbe(host: host, port: port, timeout: timeout).daemonReady
+    }
+
+    /// RST / connection refused: the packet reached the phone, daemon is down.
+    static func isDaemonAsleep(_ error: NWError) -> Bool {
         if case .posix(let code) = error {
             return code == .ECONNREFUSED || code == .ECONNRESET
         }
         return false
+    }
+
+    static func isPeerReachable(_ error: NWError) -> Bool {
+        isDaemonAsleep(error)
     }
 }
 

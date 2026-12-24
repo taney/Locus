@@ -27,8 +27,8 @@ struct CellularSetupView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        step(1, "phase1", "Cellular Data Off → localdevvpn://enable → locus://connect?stage=blinked")
-                        step(2, "Locus", "Retries 10.7.0.1:62078 and the DVT handshake")
+                        step(1, "phase1 / phase1_keep_vpn", "Cellular Data Off → optional localdevvpn://enable → locus://connect?stage=blinked. OpenWrt keeps the WireGuard tunnel.")
+                        step(2, "Locus", "Retries 10.7.0.1:49152 and the DVT handshake")
                         step(3, "restore_cellular or restore_vpn", "Turns Cellular Data back on; restore_vpn also reconnects your WireGuard profile")
                         step(4, "stage=done", "Locus marks the session idle")
                     }
@@ -39,7 +39,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On import, pick your OpenWrt WireGuard profile once. Enable Restore Previous VPN in Settings if that tunnel should come back after the daemon connects.")
+                        Text("On import, pick your OpenWrt WireGuard profile once. If OpenWrt already reflects 10.7.0.1, Locus keeps that VPN and only blinks Cellular Data. Enable Restore Previous VPN if a handoff had to drop WireGuard.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
