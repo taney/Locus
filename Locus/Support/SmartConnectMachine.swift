@@ -20,11 +20,15 @@ enum SmartConnectAction: Equatable, Sendable {
 enum SmartConnectMachine {
     static let autoConnectKey = "locus.autoConnectOnLaunch"
     static let probeHost = "10.7.0.1"
-    static let probePort: UInt16 = 62078
-    static let probeTimeout: TimeInterval = 0.6
+    /// RemotePairing / developer tunnel. Lockdown `62078` is the wrong probe:
+    /// Locus opens `tunnel_create_rppairing` on `49152`.
+    static let probePort: UInt16 = 49152
+    static let probeTimeout: TimeInterval = 1.0
 
-    static func decide(loopbackReachable: Bool, path: NetworkPathKind) -> SmartConnectAction {
-        if loopbackReachable {
+    /// `daemonReady` means `remotepairingd` accepted TCP on 49152.
+    /// A live OpenWrt or loopback *path* is not enough on cellular.
+    static func decide(daemonReady: Bool, path: NetworkPathKind) -> SmartConnectAction {
+        if daemonReady {
             return .alreadyReady
         }
         switch path {
@@ -33,6 +37,11 @@ enum SmartConnectMachine {
         case .wifi, .other, .unknown:
             return .startVPNOnly
         }
+    }
+
+    /// Back-compat name used by older tests / call sites.
+    static func decide(loopbackReachable: Bool, path: NetworkPathKind) -> SmartConnectAction {
+        decide(daemonReady: loopbackReachable, path: path)
     }
 
     /// ON by default once a pairing file is present, unless the user opted out.

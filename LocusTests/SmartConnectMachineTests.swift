@@ -2,29 +2,33 @@ import XCTest
 @testable import Locus
 
 final class SmartConnectMachineTests: XCTestCase {
-    func testLoopbackAlreadyPresentSkipsVPNAndShortcut() {
+    func testDaemonReadySkipsVPNAndShortcut() {
         XCTAssertEqual(
-            SmartConnectMachine.decide(loopbackReachable: true, path: .wifi),
+            SmartConnectMachine.decide(daemonReady: true, path: .wifi),
             .alreadyReady
         )
         XCTAssertEqual(
-            SmartConnectMachine.decide(loopbackReachable: true, path: .cellular),
+            SmartConnectMachine.decide(daemonReady: true, path: .cellular),
             .alreadyReady
         )
     }
 
-    func testWiFiWithoutLoopbackStartsVPNOnly() {
+    func testWiFiWithoutDaemonStartsVPNOnly() {
         XCTAssertEqual(
-            SmartConnectMachine.decide(loopbackReachable: false, path: .wifi),
+            SmartConnectMachine.decide(daemonReady: false, path: .wifi),
             .startVPNOnly
         )
     }
 
-    func testCellularWithoutLoopbackTriggersShortcut() {
+    func testCellularWithoutDaemonTriggersShortcutEvenIfPathLooksUp() {
         XCTAssertEqual(
-            SmartConnectMachine.decide(loopbackReachable: false, path: .cellular),
+            SmartConnectMachine.decide(daemonReady: false, path: .cellular),
             .runCellularShortcut
         )
+    }
+
+    func testProbeTargetsRemotePairingPort() {
+        XCTAssertEqual(SmartConnectMachine.probePort, 49152)
     }
 
     func testStatusLabels() {

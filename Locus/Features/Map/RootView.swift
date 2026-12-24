@@ -91,7 +91,9 @@ struct StatusBarView: View {
         case .dropped: return LocusTheme.statusBad
         case .idle:
             if connect.needsHeal { return LocusTheme.statusBad }
-            return connect.loopbackReady ? LocusTheme.statusGood : Color.primary.opacity(0.55)
+            if connect.loopbackReady { return LocusTheme.statusGood }
+            if connect.loopbackPathReady { return LocusTheme.statusWarn }
+            return Color.primary.opacity(0.55)
         }
     }
 

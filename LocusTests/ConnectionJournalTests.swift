@@ -42,6 +42,21 @@ final class ConnectionJournalTests: XCTestCase {
         XCTAssertEqual(snapshot.badge, "Cellular • No Loopback")
     }
 
+    func testRestorePreviousVPNDoesNotInventOpenWrtLoopback() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+                InterfaceRecord(name: "utun3", address: "10.8.0.2", family: AF_INET),
+            ],
+            loopbackReachable: false,
+            restorePreviousVPN: true
+        )
+        XCTAssertEqual(snapshot.vpnKind, .vpnNoLoopback)
+        XCTAssertEqual(snapshot.badge, "Cellular • VPN")
+        XCTAssertTrue(snapshot.shouldRestorePreviousVPN)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+    }
+
     func testRemoteLoopbackRestoresVPN() {
         let snapshot = NetworkStateInspector.classify(
             interfaces: [

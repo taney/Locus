@@ -7,6 +7,7 @@ Locus passes Shortcut Input:
 | Input | Actions |
 | --- | --- |
 | `phase1` or empty | Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked` |
+| `phase1_keep_vpn` | Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (keeps OpenWrt WireGuard) |
 | `restore_cellular` | Cellular Data On → `locus://connect?stage=done` |
 | `restore_vpn` | Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done` |
 

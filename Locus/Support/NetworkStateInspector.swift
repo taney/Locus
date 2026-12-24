@@ -81,14 +81,17 @@ enum NetworkStateInspector {
         if localUtun != nil, loopbackReachable {
             kind = .localLoopback
             utunAddress = localUtun?.address
-        } else if remoteUtun != nil, loopbackReachable || restorePreviousVPN {
+        } else if remoteUtun != nil, loopbackReachable {
+            // OpenWrt / remote WireGuard is only “loopback” when the path probe
+            // actually reached the phone (connect or RST). Restore Previous VPN
+            // must not invent that classification.
             kind = .remoteLoopback
             utunAddress = remoteUtun?.address
         } else if remoteUtun != nil {
             kind = .vpnNoLoopback
             utunAddress = remoteUtun?.address
         } else if loopbackReachable {
-            // Probe succeeded even if the utun address is not 10.7.x (OpenWrt handoff).
+            // Probe reached the phone even if the utun address is not 10.7.x.
             kind = remoteUtun == nil && localUtun == nil ? .remoteLoopback : .localLoopback
             utunAddress = localUtun?.address ?? remoteUtun?.address
         } else {

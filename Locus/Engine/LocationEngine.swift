@@ -17,9 +17,13 @@ enum LocationEngineError: LocalizedError {
         switch self {
         case .invalidIP: return "Tunnel IP is invalid. Check Settings → Tunnel IP (usually 10.7.0.1)."
         case .pairingRead: return "Could not read the RPPairing file. Generate one with idevice_pair in RPPairing mode."
-        case .tunnelCreate: return "Could not open the developer tunnel. Is the loopback VPN connected?"
-        case .remoteServer: return "Connected to the tunnel but RemoteXPC handshake failed."
-        case .simulationCreate: return "Could not open Apple’s location simulation service."
+        case .tunnelCreate: return LocationEngine.tunnelCreateMessage
+        case .remoteServer: return LocationEngine.withDetail(
+            "Connected to the tunnel but RemoteXPC handshake failed."
+        )
+        case .simulationCreate: return LocationEngine.withDetail(
+            "Could not open Apple’s location simulation service."
+        )
         case .locationSet: return "Failed to set simulated coordinates."
         case .locationClear: return "Failed to clear simulated location."
         case .notActive: return "No active simulation session."
@@ -46,11 +50,24 @@ enum LocationEngine {
     /// Simulator builds cannot link the device-only idevice FFI. Keep the same
     /// API so UI, tests, and screenshots still exercise teleport state.
     private static var sessionActive = false
+    static var lastFailureDetail: String?
+
+    static var tunnelCreateMessage: String {
+        withDetail(
+            "Could not open the developer tunnel. On cellular, tap Connect so Locus can wake remotepairingd. An OpenWrt VPN path is not enough while that service is asleep."
+        )
+    }
+
+    static func withDetail(_ base: String) -> String {
+        guard let lastFailureDetail, !lastFailureDetail.isEmpty else { return base }
+        return "\(base) (\(lastFailureDetail))"
+    }
 
     static var isSessionActive: Bool { sessionActive }
 
     static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         _ = (latitude, longitude, pairingPath, deviceIP)
+        lastFailureDetail = nil
         sessionActive = true
         return .success(())
     }
@@ -71,6 +88,18 @@ enum LocationEngine {
     private static var handshake: OpaquePointer?
     private static var remoteServer: OpaquePointer?
     private static var locationSimulation: OpaquePointer?
+    static var lastFailureDetail: String?
+
+    static var tunnelCreateMessage: String {
+        withDetail(
+            "Could not open the developer tunnel. On cellular, tap Connect so Locus can wake remotepairingd. An OpenWrt VPN path is not enough while that service is asleep."
+        )
+    }
+
+    static func withDetail(_ base: String) -> String {
+        guard let lastFailureDetail, !lastFailureDetail.isEmpty else { return base }
+        return "\(base) (\(lastFailureDetail))"
+    }
 
     private static let ok: Int32 = 0
     private static let invalidIP: Int32 = 1
@@ -86,6 +115,7 @@ enum LocationEngine {
     static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.locationSet)
         queue.sync {
+            lastFailureDetail = nil
             let code = setLocked(latitude: latitude, longitude: longitude, pairingPath: pairingPath, deviceIP: deviceIP)
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
@@ -143,6 +173,7 @@ enum LocationEngine {
 
         var pairingHandle: OpaquePointer?
         if let pairingError = pairingPath.withCString({ rp_pairing_file_read($0, &pairingHandle) }) {
+            lastFailureDetail = ffiMessage(pairingError)
             idevice_error_free(pairingError)
             return pairingRead
         }
@@ -164,18 +195,21 @@ enum LocationEngine {
             }
         }
         if let providerError {
+            lastFailureDetail = ffiMessage(providerError)
             idevice_error_free(providerError)
             cleanup()
             return tunnelCreate
         }
 
         if let remoteServerError = remote_server_connect_rsd(adapter, handshake, &remoteServer) {
+            lastFailureDetail = ffiMessage(remoteServerError)
             idevice_error_free(remoteServerError)
             cleanup()
             return remoteServerCode
         }
 
         if let simError = location_simulation_new(remoteServer, &locationSimulation) {
+            lastFailureDetail = ffiMessage(simError)
             idevice_error_free(simError)
             cleanup()
             return simulationCreate
@@ -189,6 +223,15 @@ enum LocationEngine {
             return locationSet
         }
         return ok
+    }
+
+    private static func ffiMessage(_ error: UnsafeMutablePointer<IdeviceFfiError>?) -> String? {
+        guard let error else { return nil }
+        if let message = error.pointee.message {
+            let text = String(cString: message).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return "idevice error \(error.pointee.code)"
     }
 
     private static func clearLocked() -> Int32 {

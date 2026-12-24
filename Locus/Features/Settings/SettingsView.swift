@@ -22,6 +22,22 @@ struct SettingsView: View {
         return false
     }
 
+    private var tunnelStatusText: String {
+        if connect.loopbackReady {
+            if vpn.builtInState.isConnected { return "Built-in VPN connected" }
+            if LocalDevVPN.isConnected { return "Local loopback connected" }
+            if connect.snapshot.vpnKind == .remoteLoopback { return "OpenWrt loopback ready" }
+            return "Developer tunnel ready"
+        }
+        if connect.loopbackPathReady {
+            if connect.snapshot.vpnKind == .remoteLoopback || LocalDevVPN.isRemoteVPNRouteToPeer {
+                return "OpenWrt path up — daemon asleep"
+            }
+            return "Loopback path up — daemon asleep"
+        }
+        return vpn.statusLabel
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -88,8 +104,8 @@ struct SettingsView: View {
                     .pickerStyle(.inline)
 
                     LabeledContent("Status") {
-                        Text(vpn.statusLabel)
-                            .foregroundStyle(vpn.isTunnelConnected ? LocusTheme.statusGood : LocusTheme.statusWarn)
+                        Text(tunnelStatusText)
+                            .foregroundStyle(connect.loopbackReady ? LocusTheme.statusGood : LocusTheme.statusWarn)
                     }
 
                     Button {
@@ -250,6 +266,7 @@ struct SettingsView: View {
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
                 vpn.refresh()
+                Task { await connect.refreshLoopback(vpn: vpn) }
                 if ScreenshotDemo.openCellular {
                     showCellularSetup = true
                 }
@@ -258,6 +275,7 @@ struct SettingsView: View {
                 if phase == .active {
                     localDevVPNInstalled = LocalDevVPN.isInstalled
                     vpn.refresh()
+                    Task { await connect.refreshLoopback(vpn: vpn) }
                 }
             }
         }

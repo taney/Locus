@@ -66,9 +66,9 @@ The app bundle ID is `co.taney.locus` so this fork can sit next to upstream Locu
 
 The map screen has a single **Connect** button. The status pill shows a live badge such as `Wi-Fi • Loopback`, `Cellular • OpenWrt VPN`, or `Cellular • No Loopback`. Tap the pill when it says **Needs Heal**, or use Settings → **Restart / Heal Connection**.
 
-1. **Snapshot.** Before leaving the app, Locus records Wi‑Fi (`en0`), Cellular (`pdp_ip*`), and VPN/loopback (`utun*` plus the `10.7.0.1:62078` probe) in a persisted `BootstrapSession`.
-2. **Connect.** If a loopback is already reachable, Locus connects immediately. On Wi‑Fi with no loopback it starts the VPN only. On Cellular with no loopback it runs the unified Shortcut with input `phase1`.
-3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. Locus retries the lockdown probe and DVT handshake for up to 10 seconds instead of waiting on a blind timer.
+1. **Snapshot.** Before leaving the app, Locus records Wi‑Fi (`en0`), Cellular (`pdp_ip*`), and VPN/loopback (`utun*` plus a TCP probe to `10.7.0.1:49152`) in a persisted `BootstrapSession`. A WireGuard route to `10.7.0.1` is **not** treated as a local loopback VPN, and a TCP reset is **not** treated as daemon-ready.
+2. **Connect.** If `remotepairingd` already accepts `49152`, Locus connects immediately. On Wi‑Fi with no daemon it starts the VPN only. On Cellular with no daemon it runs the unified Shortcut (`phase1`, or `phase1_keep_vpn` when OpenWrt already reflects `10.7.0.1`).
+3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. Locus retries the RemotePairing probe and DVT handshake for up to 10 seconds instead of waiting on a blind timer.
 4. **Smart revert.** If a remote loopback VPN was already up (or **Restore Previous VPN** is on), Locus runs `restore_vpn` and puts that VPN back. If nothing was up, Locus runs `restore_cellular` when Cellular was on and **keeps LocalDevVPN**. The Shortcut finishes at `locus://connect?stage=done`.
 5. **Auto-heal.** The journal survives a force-kill. On launch or foreground, if Cellular was left off, Locus immediately runs the restore action. Sessions older than 90 seconds with a healthy network are cleared.
 
@@ -79,6 +79,7 @@ On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is co
 Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut). It is one Shortcut that reads Shortcut Input:
 
 - `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked`
+- `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up)
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
 - `restore_vpn`: Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`
 
@@ -104,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.2** (build **7**)
+Version: **1.1.3** (build **8**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -176,6 +177,14 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.3 (8)
+
+- Stop treating an OpenWrt / WireGuard route to `10.7.0.1` as a connected local loopback VPN
+- Probe RemotePairing `49152`; TCP reset means the path is up but `remotepairingd` is asleep
+- On cellular, show **Connect** and run the blink Shortcut until the daemon accepts, even when the status pill says OpenWrt VPN
+- Keep OpenWrt connected during the cellular blink (`phase1_keep_vpn`) instead of starting LocalDevVPN over it
+- Surface the underlying idevice tunnel error instead of only the generic loopback alert
 
 ### 1.1.2 (7)
 

@@ -13,22 +13,55 @@ enum LocalDevVPN {
         UIApplication.shared.canOpenURL(detectURL)
     }
 
-    /// True when traffic to the tunnel peer (usually `10.7.0.1`) leaves through a VPN interface.
+    /// True only for an *on-device* loopback tunnel (LocalDevVPN / LocusTunnel).
     ///
     /// Current LocalDevVPN puts `10.7.1.1/32` on the utun and only *routes* `10.7.0.1`.
-    /// Looking for `10.7.0.x` on an interface misses that, so the status chip stayed on
-    /// “Connect” while teleport still worked.
+    /// A remote WireGuard utun (OpenWrt) can also route `10.7.0.1`, but its source
+    /// address is the WireGuard client IP, not `10.7.x`. Treating that as a local
+    /// loopback made Settings say “Loopback tunnel connected” while the built-in
+    /// VPN was still disconnected.
     static var isConnected: Bool {
         let target = TunnelConfig.targetIP
-        if let source = udpRouteSourceAddress(for: target),
-           let name = interfaceName(owning: source),
-           isTunnelInterface(name) {
+        let source = udpRouteSourceAddress(for: target)
+        return isLocalLoopback(
+            routeSource: source,
+            routeInterface: source.flatMap { interfaceName(owning: $0) },
+            tunnelAddresses: tunnelInterfaceAddresses(),
+            target: target
+        )
+    }
+
+    /// True when `10.7.0.1` leaves through a VPN utun that is *not* a local
+    /// `10.7.x` loopback — typically OpenWrt WireGuard with sidestore-loopback.
+    static var isRemoteVPNRouteToPeer: Bool {
+        let target = TunnelConfig.targetIP
+        guard let source = udpRouteSourceAddress(for: target),
+              let name = interfaceName(owning: source),
+              isTunnelInterface(name) else {
+            return false
+        }
+        return !isLocalLoopbackAddress(source)
+    }
+
+    /// Pure classifier used by unit tests.
+    static func isLocalLoopback(
+        routeSource: String?,
+        routeInterface: String?,
+        tunnelAddresses: [String],
+        target: String
+    ) -> Bool {
+        if let routeSource, let routeInterface,
+           isTunnelInterface(routeInterface),
+           isLocalLoopbackAddress(routeSource) {
             return true
         }
-        // Older builds assigned `10.7.0.0/24` directly to the utun.
-        return tunnelInterfaceAddresses().contains { address in
-            address == target || sharesPrivatePrefix(address, target)
+        return tunnelAddresses.contains { address in
+            address == target || sharesPrivatePrefix(address, target) || isLocalLoopbackAddress(address)
         }
+    }
+
+    static func isLocalLoopbackAddress(_ address: String) -> Bool {
+        address.hasPrefix("10.7.")
     }
 
     static func openInstalled() {
@@ -97,7 +130,7 @@ enum LocalDevVPN {
         return found
     }
 
-    private static func isTunnelInterface(_ name: String) -> Bool {
+    static func isTunnelInterface(_ name: String) -> Bool {
         name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp")
     }
 

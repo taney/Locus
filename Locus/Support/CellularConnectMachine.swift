@@ -21,6 +21,8 @@ enum CellularConnectPhase: Equatable, Sendable {
 /// the Shortcut returns via `locus://connect` or `scenePhase == .active`.
 struct CellularConnectMachine: Equatable, Sendable {
     static let defaultShortcutName = "Locus Cellular Connect"
+    static let phase1Input = "phase1"
+    static let phase1KeepVPNInput = "phase1_keep_vpn"
     static let shortcutNameKey = "locus.cellularShortcutName"
     static let connectHost = "connect"
     static let urlScheme = "locus"
