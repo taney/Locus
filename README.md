@@ -105,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.3** (build **8**)
+Version: **1.1.5** (build **10**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -179,6 +179,8 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ## Changelog
 
 ### 1.1.5 (10)
+
+- Download: [Locus v1.1.5 (Build 10)](https://github.com/taney/Locus/releases/tag/v1.1.5-b10) — `Locus-v1.1.5-b10-unsigned.ipa`
 
 - A second Connect while `td-home` is still the active remote VPN no longer sends `phase1`. `Cellular • VPN` (remote utun, loopback probe not confirmed) keeps that VPN with `phase1_keep_vpn` instead of opening LocalDevVPN.
 - A second Connect while a blink or restore is already running is ignored, so it cannot overwrite the journal and start LocalDevVPN.
