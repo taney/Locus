@@ -5,13 +5,21 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted runner pool
+        type: choice
+        default: xcode-27-xlarge
+        options:
+          - xcode-27-xlarge
+          - xcode-27
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27-xlarge' }}
     steps:
       - uses: actions/checkout@v4
 
