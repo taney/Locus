@@ -61,13 +61,31 @@ enum ConnectionJournal {
     }
 
     static func restoreAction(for snapshot: NetworkSnapshot) -> RestoreAction {
+        restoreAction(for: snapshot, afterCellularBlink: false)
+    }
+
+    /// Every journal session is created by `runCellularShortcut`, so the Shortcut
+    /// turned Cellular Data off. `hadCellular` can be stale (WireGuard can hide the
+    /// `pdp_ip` address, or the path can read as `.other`), so after a blink never
+    /// return `.none` while Wi‑Fi is off — always turn Cellular Data back on.
+    static func restoreAction(for snapshot: NetworkSnapshot, afterCellularBlink: Bool) -> RestoreAction {
         if shouldRestorePreviousVPN(snapshot) {
             return .restoreVPN
         }
         if snapshot.hadCellular {
             return .restoreCellular
         }
+        if afterCellularBlink && !snapshot.hadWiFi {
+            return .restoreCellular
+        }
         return .none
+    }
+
+    /// Restore to run once the daemon retry finishes, whether it connected or timed out.
+    /// A failed blink must still turn Cellular Data back on.
+    static func restoreActionAfterBlink(for session: BootstrapSession, daemonConnected: Bool) -> RestoreAction {
+        _ = daemonConnected
+        return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
     }
 
     static func isUnfinished(_ session: BootstrapSession) -> Bool {
@@ -83,10 +101,13 @@ enum ConnectionJournal {
         afterKill: Bool
     ) -> Bool {
         guard isUnfinished(session) else { return false }
-        guard session.initialSnapshot.hadCellular else { return false }
+        // The journal only exists after a cellular blink, so a stale `hadCellular`
+        // must not stop the heal from turning Cellular Data back on.
+        guard session.initialSnapshot.hadCellular || !session.initialSnapshot.hadWiFi else { return false }
         guard !live.hadCellular, !live.hadWiFi else { return false }
         let age = now.timeIntervalSince(session.startedAt)
-        let stalled = session.phase == .awaitingBlink || session.phase == .connectingDaemon || session.phase == .failed
+        let stalled = session.phase == .awaitingBlink || session.phase == .connectingDaemon
+            || session.phase == .failed || session.phase == .awaitingRestore
         return afterKill || (stalled && age > stallTimeout)
     }
 
@@ -127,5 +148,52 @@ enum BootstrapStageMachine {
         default:
             return phase
         }
+    }
+}
+
+/// Which Shortcut input starts a cellular blink, based on the VPN that was up.
+enum CellularBlinkPlan: String, Equatable, Sendable {
+    /// OpenWrt WireGuard already reflects `10.7.0.1`. Keep it; only blink Cellular Data.
+    case keepRemoteVPN
+    /// A regular VPN (WireGuard without loopback) holds the single iOS VPN slot.
+    /// Start the built-in loopback first so it takes the slot, then blink and let
+    /// the Shortcut hand off to LocalDevVPN only if the built-in tunnel could not start.
+    case handoffFromOtherVPN
+    /// No VPN, or LocalDevVPN already up: blink and enable LocalDevVPN.
+    case blinkAndEnableLocalDevVPN
+
+    var shortcutInput: String {
+        switch self {
+        case .keepRemoteVPN:
+            return CellularConnectMachine.phase1KeepVPNInput
+        case .handoffFromOtherVPN, .blinkAndEnableLocalDevVPN:
+            return CellularConnectMachine.phase1Input
+        }
+    }
+
+    /// Input to launch after trying the built-in loopback for a `.handoffFromOtherVPN`.
+    /// If the built-in tunnel took the slot, do not also open LocalDevVPN over it.
+    func shortcutInput(builtInLoopbackStarted: Bool) -> String {
+        if self == .handoffFromOtherVPN && builtInLoopbackStarted {
+            return CellularConnectMachine.phase1KeepVPNInput
+        }
+        return shortcutInput
+    }
+
+    static func plan(vpnKind: VPNKind, remoteRouteToPeer: Bool) -> CellularBlinkPlan {
+        // Only a confirmed remote loopback path (probe reached the phone) keeps the VPN.
+        // A remote route whose probe failed is `.vpnNoLoopback`; keeping that VPN and
+        // never starting a loopback leaves the daemon unreachable.
+        if vpnKind == .remoteLoopback {
+            return .keepRemoteVPN
+        }
+        if vpnKind == .vpnNoLoopback {
+            return .handoffFromOtherVPN
+        }
+        if vpnKind == .none && remoteRouteToPeer {
+            // Route exists but no utun address was classified; treat as remote path.
+            return .keepRemoteVPN
+        }
+        return .blinkAndEnableLocalDevVPN
     }
 }

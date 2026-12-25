@@ -31,6 +31,8 @@ final class SmartConnectController: ObservableObject {
     private var didLaunchHeal = false
     private var pathCancellable: AnyCancellable?
     private var activeSession: BootstrapSession?
+    /// Set when the daemon retry failed, so `stage=done` can keep Needs Heal after Cellular Data is restored.
+    private var tunnelFailedBeforeRestore = false
 
     init() {
         let storedName = CellularConnectMachine.storedShortcutName()
@@ -185,7 +187,13 @@ final class SmartConnectController: ObservableObject {
         defer { isConnecting = false }
 
         await refreshLoopback(vpn: vpn)
-        let action = SmartConnectMachine.decide(daemonReady: loopbackReady, path: path)
+        var action = SmartConnectMachine.decide(daemonReady: loopbackReady, path: path)
+        // A connected WireGuard tunnel can make NWPathMonitor report `.other`.
+        // If Cellular is the only radio, still run the blink instead of opening
+        // LocalDevVPN while WireGuard holds the VPN slot.
+        if action == .startVPNOnly, path != .wifi, snapshot.hadCellular, !snapshot.hadWiFi {
+            action = .runCellularShortcut
+        }
 
         switch action {
         case .alreadyReady:
@@ -221,6 +229,11 @@ final class SmartConnectController: ObservableObject {
     func handleBecameActive(session: SpoofSession, pairing: PairingStore, vpn: LoopbackVPNController) {
         Task {
             await healIfNeeded(vpn: vpn, session: session, pairing: pairing, afterKill: false)
+            // Returning from the restore Shortcut (restore_cellular / restore_vpn)
+            // must not be treated as another blink, which would turn Cellular Data off again.
+            if let stored = ConnectionJournal.load(), stored.phase == .awaitingRestore {
+                return
+            }
             if machine.handleReturnToApp(), !handshakeInFlight {
                 handshakeInFlight = true
                 await handleStage("blinked", session: session, pairing: pairing, vpn: vpn)
@@ -239,6 +252,8 @@ final class SmartConnectController: ObservableObject {
         var stored = ConnectionJournal.load() ?? activeSession
 
         if stage == "done" {
+            let tunnelFailed = tunnelFailedBeforeRestore
+            tunnelFailedBeforeRestore = false
             if var stored {
                 stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .stageDone)
                 ConnectionJournal.clear()
@@ -247,6 +262,10 @@ final class SmartConnectController: ObservableObject {
             journalPhase = .idle
             needsHeal = false
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            if tunnelFailed && !loopbackReady {
+                needsHeal = true
+                statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Tap the status pill to heal."
+            }
             return
         }
 
@@ -258,20 +277,24 @@ final class SmartConnectController: ObservableObject {
                 journalPhase = stored.phase
             }
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
-            if connected {
-                if var stored = ConnectionJournal.load() {
+            // The Shortcut turned Cellular Data off for this blink. Restore it
+            // (and the previous VPN when appropriate) whether the daemon came up
+            // or the retry timed out — never leave the phone offline.
+            if var stored = ConnectionJournal.load() ?? stored {
+                if connected {
                     stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .daemonConnected)
-                    ConnectionJournal.save(stored)
-                    activeSession = stored
-                    journalPhase = stored.phase
-                    await runRestore(for: stored)
-                }
-            } else {
-                if var stored = ConnectionJournal.load() {
+                } else {
                     stored.phase = .failed
-                    ConnectionJournal.save(stored)
-                    journalPhase = .failed
                 }
+                ConnectionJournal.save(stored)
+                activeSession = stored
+                journalPhase = stored.phase
+                tunnelFailedBeforeRestore = !connected
+                if !connected {
+                    needsHeal = true
+                }
+                await runRestore(for: stored, daemonConnected: connected)
+            } else if !connected {
                 needsHeal = true
                 statusMessage = "Developer tunnel did not come up. Tap the status pill to heal."
             }
@@ -307,24 +330,40 @@ final class SmartConnectController: ObservableObject {
         return loopbackReady && (session.status == .active || session.pin == nil)
     }
 
-    private func runRestore(for session: BootstrapSession) async {
-        let action = ConnectionJournal.restoreAction(for: session.initialSnapshot)
+    private func runRestore(for session: BootstrapSession, daemonConnected: Bool = true) async {
+        let action = ConnectionJournal.restoreActionAfterBlink(
+            for: session,
+            daemonConnected: daemonConnected
+        )
         var stored = session
+        let failed = !daemonConnected || stored.phase == .failed || tunnelFailedBeforeRestore
         stored.phase = .awaitingRestore
         ConnectionJournal.save(stored)
         journalPhase = .awaitingRestore
         switch action {
         case .restoreVPN:
             launchShortcut(input: RestoreAction.restoreVPN.rawValue)
-            statusMessage = "Restoring previous VPN…"
+            statusMessage = failed
+                ? "Developer tunnel did not come up. Restoring Cellular Data and previous VPN…"
+                : "Restoring previous VPN…"
         case .restoreCellular:
             launchShortcut(input: RestoreAction.restoreCellular.rawValue)
-            statusMessage = "Restoring Cellular Data…"
+            statusMessage = failed
+                ? "Developer tunnel did not come up. Restoring Cellular Data…"
+                : "Restoring Cellular Data…"
         case .none:
-            stored.phase = .idle
-            ConnectionJournal.clear()
-            journalPhase = .idle
-            needsHeal = false
+            stored.phase = failed ? .failed : .idle
+            if failed {
+                ConnectionJournal.save(stored)
+                journalPhase = .failed
+                needsHeal = true
+                statusMessage = "Developer tunnel did not come up. Tap the status pill to heal."
+            } else {
+                ConnectionJournal.clear()
+                journalPhase = .idle
+                needsHeal = false
+            }
+            tunnelFailedBeforeRestore = false
         }
     }
 
@@ -379,17 +418,29 @@ final class SmartConnectController: ObservableObject {
         // OpenWrt already reflects 10.7.0.1. Keep that VPN; only blink Cellular
         // so remotepairingd can wake. Starting built-in / LocalDevVPN would
         // steal the single iOS VPN slot.
-        let keepRemoteVPN = snapshot.vpnKind == .remoteLoopback
-            || LocalDevVPN.isRemoteVPNRouteToPeer
-        if !keepRemoteVPN, vpn.mode == .builtIn, !vpn.builtInState.isConnected {
-            _ = await vpn.connectBuiltIn()
+        let plan = CellularBlinkPlan.plan(
+            vpnKind: snapshot.vpnKind,
+            remoteRouteToPeer: LocalDevVPN.isRemoteVPNRouteToPeer
+        )
+        var builtInStarted = vpn.builtInState.isConnected
+        // Keep a confirmed OpenWrt loopback. For any other VPN, try the built-in
+        // loopback first: starting it takes the single iOS VPN slot from WireGuard
+        // so LocalDevVPN is not left stuck on Connecting.
+        if plan != .keepRemoteVPN, vpn.mode == .builtIn, !vpn.builtInState.isConnected {
+            builtInStarted = await vpn.connectBuiltIn()
         }
-        launchShortcut(input: keepRemoteVPN
-            ? CellularConnectMachine.phase1KeepVPNInput
-            : CellularConnectMachine.phase1Input)
-        statusMessage = keepRemoteVPN
-            ? "Running \(shortcutName) (keeping OpenWrt VPN). Locus retries the daemon when the Shortcut returns."
-            : "Running \(shortcutName). Locus retries the daemon when the Shortcut returns."
+        let input = plan.shortcutInput(builtInLoopbackStarted: builtInStarted && plan == .handoffFromOtherVPN)
+        launchShortcut(input: input)
+        switch plan {
+        case .keepRemoteVPN:
+            statusMessage = "Running \(shortcutName) (keeping OpenWrt VPN). Locus retries the daemon when the Shortcut returns."
+        case .handoffFromOtherVPN:
+            statusMessage = builtInStarted
+                ? "Running \(shortcutName) (handed off from the previous VPN to the built-in loopback). Locus retries the daemon when the Shortcut returns."
+                : "Running \(shortcutName) (handing off from the previous VPN to LocalDevVPN). Locus retries the daemon when the Shortcut returns."
+        case .blinkAndEnableLocalDevVPN:
+            statusMessage = "Running \(shortcutName). Locus retries the daemon when the Shortcut returns."
+        }
     }
 
     private func finishHandshake(

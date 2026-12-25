@@ -77,4 +77,28 @@ final class CellularConnectMachineTests: XCTestCase {
         CellularConnectMachine.setShortcutName("   ", defaults: defaults)
         XCTAssertEqual(CellularConnectMachine.storedShortcutName(defaults: defaults), CellularConnectMachine.defaultShortcutName)
     }
+
+    func testPhaseInputsForWireGuardHandoff() {
+        XCTAssertEqual(CellularConnectMachine.phase1Input, "phase1")
+        XCTAssertEqual(CellularConnectMachine.phase1KeepVPNInput, "phase1_keep_vpn")
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: false).shortcutInput,
+            "phase1"
+        )
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true).shortcutInput,
+            "phase1_keep_vpn"
+        )
+        let url = CellularConnectMachine.shortcutRunURL(
+            name: CellularConnectMachine.defaultShortcutName,
+            input: CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true).shortcutInput
+        )
+        XCTAssertEqual(
+            URLComponents(url: url!, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first(where: { $0.name == "text" })?
+                .value,
+            "phase1"
+        )
+    }
 }

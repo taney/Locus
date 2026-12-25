@@ -88,6 +88,9 @@ struct SettingsView: View {
                         get: { connect.restorePreviousVPN },
                         set: { connect.setRestorePreviousVPN($0) }
                     ))
+                    Text("Off by default. Cellular Data is always turned back on after a blink, even if the developer tunnel fails. Turn this on to also reconnect a WireGuard VPN that does not provide loopback. OpenWrt VPNs that already provide loopback are restored automatically.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Button {
                         Task { await connect.restartAndHeal(vpn: vpn, session: session, pairing: pairing) }
                     } label: {

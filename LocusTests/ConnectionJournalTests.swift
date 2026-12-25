@@ -161,4 +161,133 @@ final class ConnectionJournalTests: XCTestCase {
             "done"
         )
     }
+
+    func testFailedBlinkStillRestoresCellularWhenHadCellularWasStale() {
+        let snapshot = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: false,
+            vpnKind: .vpnNoLoopback,
+            utunAddress: "10.8.0.2",
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        let session = BootstrapSession(
+            id: UUID(),
+            startedAt: Date(),
+            phase: .failed,
+            initialSnapshot: snapshot
+        )
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .none)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreCellular
+        )
+    }
+
+    func testBlinkOnWiFiWithCellularAlreadyOffDoesNotForceCellularRestore() {
+        let snapshot = NetworkSnapshot(
+            hadWiFi: true,
+            hadCellular: false,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreAction(for: snapshot, afterCellularBlink: true),
+            .none
+        )
+    }
+
+    func testWireGuardWithoutLoopbackRestoresVPNOnlyWhenSettingEnabled() {
+        let off = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+                InterfaceRecord(name: "utun3", address: "10.8.0.2", family: AF_INET),
+            ],
+            loopbackReachable: false,
+            restorePreviousVPN: false
+        )
+        XCTAssertEqual(off.vpnKind, .vpnNoLoopback)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: off, afterCellularBlink: true), .restoreCellular)
+
+        let on = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+                InterfaceRecord(name: "utun3", address: "10.8.0.2", family: AF_INET),
+            ],
+            loopbackReachable: false,
+            restorePreviousVPN: true
+        )
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: on, afterCellularBlink: true), .restoreVPN)
+        let failed = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: on)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: failed, daemonConnected: false),
+            .restoreVPN
+        )
+    }
+
+    func testAutoHealAfterFailedBlinkEvenIfHadCellularWasStale() {
+        let initial = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: false,
+            vpnKind: .vpnNoLoopback,
+            utunAddress: "10.8.0.2",
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        let session = BootstrapSession(
+            id: UUID(),
+            startedAt: Date().addingTimeInterval(-40),
+            phase: .failed,
+            initialSnapshot: initial
+        )
+        let live = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: false,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        XCTAssertTrue(ConnectionJournal.shouldAutoHeal(session: session, live: live, afterKill: false))
+    }
+
+    func testWireGuardHandoffPlan() {
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true),
+            .keepRemoteVPN
+        )
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: false).shortcutInput,
+            CellularConnectMachine.phase1KeepVPNInput
+        )
+
+        let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true)
+        XCTAssertEqual(otherVPN, .handoffFromOtherVPN)
+        // WireGuard without a confirmed loopback must hand off to LocalDevVPN,
+        // not stay on phase1_keep_vpn just because a remote route exists.
+        XCTAssertEqual(otherVPN.shortcutInput, CellularConnectMachine.phase1Input)
+        XCTAssertEqual(
+            otherVPN.shortcutInput(builtInLoopbackStarted: true),
+            CellularConnectMachine.phase1KeepVPNInput
+        )
+        XCTAssertEqual(
+            otherVPN.shortcutInput(builtInLoopbackStarted: false),
+            CellularConnectMachine.phase1Input
+        )
+
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .localLoopback, remoteRouteToPeer: false),
+            .blinkAndEnableLocalDevVPN
+        )
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .none, remoteRouteToPeer: false).shortcutInput,
+            CellularConnectMachine.phase1Input
+        )
+    }
 }

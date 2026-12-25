@@ -55,4 +55,47 @@ final class SmartConnectMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .handshaking)
         XCTAssertFalse(machine.handleReturnToApp())
     }
+
+    func testTimedOutDaemonRetryAfterBlinkStillRestoresCellular() {
+        // Mirrors handleStage("blinked"): retryDaemon returned false.
+        let initial = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: true,
+            vpnKind: .none,
+            utunAddress: nil,
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        let session = BootstrapSession(
+            id: UUID(),
+            startedAt: Date(),
+            phase: .failed,
+            initialSnapshot: initial
+        )
+        let action = ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false)
+        XCTAssertNotEqual(action, .none)
+        XCTAssertEqual(action, .restoreCellular)
+    }
+
+    func testWireGuardNoLoopbackTimeoutRestoresCellularOrVPN() {
+        var snapshot = NetworkSnapshot(
+            hadWiFi: false,
+            hadCellular: false,
+            vpnKind: .vpnNoLoopback,
+            utunAddress: "10.8.0.2",
+            shouldRestorePreviousVPN: false,
+            loopbackReachable: false
+        )
+        var session = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: snapshot)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
+            .restoreCellular
+        )
+        snapshot.shouldRestorePreviousVPN = true
+        session.initialSnapshot = snapshot
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
+            .restoreVPN
+        )
+    }
 }

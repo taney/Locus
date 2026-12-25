@@ -83,7 +83,7 @@ Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Co
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
 - `restore_vpn`: Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`
 
-[`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. On import, pick the OpenWrt WireGuard profile once.
+[`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing, tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 
 **Shortcut signing:** the files in this repo are **unsigned** binary plists. `shortcuts sign --mode anyone` needs an iCloud login, which this build environment does not have. iOS 15+ usually refuses unsigned `.shortcut` files. Sign them on a Mac that is signed into iCloud, then AirDrop the signed file:
 
@@ -177,6 +177,17 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.4 (9)
+
+- Always turn Cellular Data back on after a cellular blink, including when the developer tunnel retry times out or fails (previously a timeout left Cellular Data off and showed **Needs Heal**)
+- After a blink, a stale “Cellular was off” snapshot no longer skips the restore while Wi‑Fi is off
+- WireGuard without loopback (`Cellular • VPN`) hands off to the loopback tunnel instead of being kept like OpenWrt; if the built-in loopback can take the VPN slot, the Shortcut does not also open LocalDevVPN over it
+- On cellular-only, a WireGuard tunnel that makes the network path look like “other” still runs the Cellular Shortcut instead of opening LocalDevVPN while WireGuard holds the slot
+- Returning from the restore Shortcut is no longer treated as another blink
+- Settings explains **Restore Previous VPN** (off by default): Cellular Data is always restored; enable the toggle to also reconnect a WireGuard VPN that does not provide loopback
+- Replaced the bundled Shortcut files with the crash-free iOS 27 version (no placeholder VPN object or import question). After import, tap the empty **VPN** slot on **Connect to VPN** and choose your WireGuard profile
+- Download: [Locus v1.1.4 (Build 9)](https://github.com/taney/Locus/releases/tag/v1.1.4-b9) — `Locus-v1.1.4-b9-unsigned.ipa`
 
 ### 1.1.3 (8)
 
