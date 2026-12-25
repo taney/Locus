@@ -268,10 +268,10 @@ final class ConnectionJournalTests: XCTestCase {
         )
 
         let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true)
-        XCTAssertEqual(otherVPN, .handoffFromOtherVPN)
-        // WireGuard without a confirmed loopback must hand off to LocalDevVPN,
-        // not stay on phase1_keep_vpn just because a remote route exists.
-        XCTAssertEqual(otherVPN.shortcutInput, CellularConnectMachine.phase1Input)
+        XCTAssertEqual(otherVPN, .keepRemoteVPN)
+        // A remote utun that is not yet a confirmed loopback is still the user's
+        // WireGuard tunnel. Keep it instead of opening LocalDevVPN over it.
+        XCTAssertEqual(otherVPN.shortcutInput, CellularConnectMachine.phase1KeepVPNInput)
         XCTAssertEqual(
             otherVPN.shortcutInput(builtInLoopbackStarted: true),
             CellularConnectMachine.phase1KeepVPNInput

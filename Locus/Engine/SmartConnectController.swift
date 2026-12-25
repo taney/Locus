@@ -182,6 +182,16 @@ final class SmartConnectController: ObservableObject {
         pairing: PairingStore
     ) async {
         guard !isConnecting else { return }
+        // A second Connect while the blink Shortcut is still running must not
+        // start another blink. After the first pass, OpenWrt can read as
+        // `Cellular • VPN`, and a new blink used to send `phase1`, which opens
+        // LocalDevVPN and disables td-home.
+        if let stored = ConnectionJournal.load(),
+           stored.phase == .awaitingBlink || stored.phase == .connectingDaemon || stored.phase == .awaitingRestore,
+           Date().timeIntervalSince(stored.startedAt) < ConnectionJournal.stallTimeout {
+            statusMessage = "Cellular connect is already running. Waiting for the Shortcut to finish…"
+            return
+        }
         isConnecting = true
         statusMessage = nil
         defer { isConnecting = false }
@@ -276,6 +286,21 @@ final class SmartConnectController: ObservableObject {
                 activeSession = stored
                 journalPhase = stored.phase
             }
+            if stored == nil {
+                // Shortcut was started by hand, so no journal exists. Record this
+                // blink so Cellular Data (and the previous VPN) still get restored.
+                var synthesized = ConnectionJournal.makeSession(from: snapshot)
+                synthesized.phase = .connectingDaemon
+                // A manual run has empty Shortcut Input, which takes the phase1 path.
+                synthesized.launchedLocalDevVPN = true
+                ConnectionJournal.save(synthesized)
+                stored = synthesized
+                activeSession = synthesized
+                journalPhase = synthesized.phase
+            }
+            if (ConnectionJournal.load() ?? stored)?.launchedLocalDevVPN == true {
+                await waitForLocalDevVPN(vpn: vpn)
+            }
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
             // The Shortcut turned Cellular Data off for this blink. Restore it
             // (and the previous VPN when appropriate) whether the daemon came up
@@ -303,6 +328,21 @@ final class SmartConnectController: ObservableObject {
 
         _ = machine.handleConnectURL(URL(string: "locus://connect")!)
         await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+    }
+
+    /// LocalDevVPN can still be on “Connecting…” when the Shortcut returns.
+    /// Wait until the on-device loopback tunnel is actually up before judging
+    /// the daemon or restoring the previous VPN.
+    private func waitForLocalDevVPN(vpn: LoopbackVPNController) async {
+        statusMessage = "Waiting for LocalDevVPN to finish connecting…"
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            await refreshLoopback(vpn: vpn)
+            if LocalDevVPN.isConnected || snapshot.vpnKind == .localLoopback || loopbackPathReady {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
     }
 
     private func retryDaemon(
@@ -430,6 +470,9 @@ final class SmartConnectController: ObservableObject {
             builtInStarted = await vpn.connectBuiltIn()
         }
         let input = plan.shortcutInput(builtInLoopbackStarted: builtInStarted && plan == .handoffFromOtherVPN)
+        journal.launchedLocalDevVPN = input == CellularConnectMachine.phase1Input
+        ConnectionJournal.save(journal)
+        activeSession = journal
         launchShortcut(input: input)
         switch plan {
         case .keepRemoteVPN:

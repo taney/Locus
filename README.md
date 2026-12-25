@@ -178,6 +178,14 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 
 ## Changelog
 
+### 1.1.5 (10)
+
+- A second Connect while `td-home` is still the active remote VPN no longer sends `phase1`. `Cellular • VPN` (remote utun, loopback probe not confirmed) keeps that VPN with `phase1_keep_vpn` instead of opening LocalDevVPN.
+- A second Connect while a blink or restore is already running is ignored, so it cannot overwrite the journal and start LocalDevVPN.
+- `restore_vpn` stops LocalDevVPN with `localdevvpn://disable?scheme=shortcuts` before **Connect to VPN**, so `td-home` is not left disabled (`NEVPNErrorDomain` error 2).
+- Unknown Shortcut Input restores Cellular Data and does not fall through to `localdevvpn://enable`. Empty input (manual run) still uses the `phase1` path, and Locus now creates a journal so Cellular Data is restored.
+- After `localdevvpn://enable`, the Shortcut waits 8 seconds instead of 2. On `stage=blinked`, if this blink started LocalDevVPN, Locus waits up to 15 seconds for the local loopback tunnel (`10.7.x` / path ready) before the daemon retry and restore.
+
 ### 1.1.4 (9)
 
 - Always turn Cellular Data back on after a cellular blink, including when the developer tunnel retry times out or fails (previously a timeout left Cellular Data off and showed **Needs Heal**)

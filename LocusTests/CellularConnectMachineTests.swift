@@ -83,7 +83,7 @@ final class CellularConnectMachineTests: XCTestCase {
         XCTAssertEqual(CellularConnectMachine.phase1KeepVPNInput, "phase1_keep_vpn")
         XCTAssertEqual(
             CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: false).shortcutInput,
-            "phase1"
+            "phase1_keep_vpn"
         )
         XCTAssertEqual(
             CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true).shortcutInput,
@@ -98,7 +98,7 @@ final class CellularConnectMachineTests: XCTestCase {
                 .queryItems?
                 .first(where: { $0.name == "text" })?
                 .value,
-            "phase1"
+            "phase1_keep_vpn"
         )
     }
 }

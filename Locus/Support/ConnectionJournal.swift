@@ -13,6 +13,8 @@ struct BootstrapSession: Codable, Equatable, Sendable {
     var startedAt: Date
     var phase: BootstrapPhase
     var initialSnapshot: NetworkSnapshot
+    /// True when this blink asked the Shortcut for `phase1`, which opens LocalDevVPN.
+    var launchedLocalDevVPN: Bool?
 }
 
 enum RestoreAction: String, Equatable, Sendable {
@@ -60,6 +62,12 @@ enum ConnectionJournal {
             || (snapshot.vpnKind == .vpnNoLoopback && snapshot.shouldRestorePreviousVPN)
     }
 
+    /// A remote WireGuard tunnel was up before this blink, even if the loopback
+    /// probe had not confirmed it (`Cellular • VPN`).
+    static func remoteVPNWasUp(_ snapshot: NetworkSnapshot) -> Bool {
+        snapshot.vpnKind == .remoteLoopback || snapshot.vpnKind == .vpnNoLoopback
+    }
+
     static func restoreAction(for snapshot: NetworkSnapshot) -> RestoreAction {
         restoreAction(for: snapshot, afterCellularBlink: false)
     }
@@ -85,6 +93,12 @@ enum ConnectionJournal {
     /// A failed blink must still turn Cellular Data back on.
     static func restoreActionAfterBlink(for session: BootstrapSession, daemonConnected: Bool) -> RestoreAction {
         _ = daemonConnected
+        // LocalDevVPN takes the single iOS VPN slot and disables the previous
+        // WireGuard profile. If a remote VPN was up, put it back even when the
+        // Restore Previous VPN toggle is off.
+        if session.launchedLocalDevVPN == true, remoteVPNWasUp(session.initialSnapshot) {
+            return .restoreVPN
+        }
         return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
     }
 
@@ -187,8 +201,12 @@ enum CellularBlinkPlan: String, Equatable, Sendable {
         if vpnKind == .remoteLoopback {
             return .keepRemoteVPN
         }
+        // `Cellular • VPN` is a remote utun whose loopback probe has not succeeded
+        // yet. That is still td-home / OpenWrt after a blink. Do not hand the slot
+        // to LocalDevVPN: enabling it disables the WireGuard profile, and the later
+        // Connect to VPN then fails with NEVPNErrorDomain error 2.
         if vpnKind == .vpnNoLoopback {
-            return .handoffFromOtherVPN
+            return .keepRemoteVPN
         }
         if vpnKind == .none && remoteRouteToPeer {
             // Route exists but no utun address was classified; treat as remote path.

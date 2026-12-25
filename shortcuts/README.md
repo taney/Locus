@@ -8,10 +8,11 @@ Locus passes Shortcut Input:
 
 | Input | Actions |
 | --- | --- |
-| `phase1` or empty | Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked` |
-| `phase1_keep_vpn` | Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (keeps OpenWrt WireGuard, or the built-in loopback after a handoff) |
+| `phase1` or empty | Cellular Data Off → `localdevvpn://enable` → Wait 8s → `locus://connect?stage=blinked`. The longer wait gives LocalDevVPN time to finish connecting before Shortcuts returns to Locus. Locus then keeps polling the loopback tunnel before it decides the blink failed. |
+| `phase1_keep_vpn` | Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (keeps OpenWrt WireGuard, including when the badge is `Cellular • VPN`) |
 | `restore_cellular` | Cellular Data On → `locus://connect?stage=done` |
-| `restore_vpn` | Cellular Data On → Wait 2s → Connect the WireGuard profile selected in the shortcut → `locus://connect?stage=done` |
+| `restore_vpn` | Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 3s → Connect the WireGuard profile selected in the shortcut → `locus://connect?stage=done` |
+| any other input | Cellular Data On → `locus://connect?stage=done`. Does **not** open LocalDevVPN. |
 
 ## After importing
 
