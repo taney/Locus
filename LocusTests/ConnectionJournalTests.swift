@@ -276,9 +276,11 @@ final class ConnectionJournalTests: XCTestCase {
             otherVPN.shortcutInput(builtInLoopbackStarted: true),
             CellularConnectMachine.phase1KeepVPNInput
         )
+        // `keepRemoteVPN` does not hand off to LocalDevVPN, so a failed built-in
+        // loopback start still keeps the user's WireGuard tunnel.
         XCTAssertEqual(
             otherVPN.shortcutInput(builtInLoopbackStarted: false),
-            CellularConnectMachine.phase1Input
+            CellularConnectMachine.phase1KeepVPNInput
         )
 
         XCTAssertEqual(
