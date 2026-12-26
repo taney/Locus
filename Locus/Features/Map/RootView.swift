@@ -233,6 +233,7 @@ struct BottomControlsView: View {
                 if session.isSpoofing {
                     Button {
                         session.stop(pairing: pairing)
+                        connect.restoreRemoteVPNAfterStop()
                     } label: {
                         Text("Stop")
                             .font(.subheadline.weight(.bold))

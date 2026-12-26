@@ -90,11 +90,15 @@ enum NetworkStateInspector {
         } else if remoteUtun != nil {
             kind = .vpnNoLoopback
             utunAddress = remoteUtun?.address
-        } else if loopbackReachable {
-            // Probe reached the phone even if the utun address is not 10.7.x.
-            kind = remoteUtun == nil && localUtun == nil ? .remoteLoopback : .localLoopback
-            utunAddress = localUtun?.address ?? remoteUtun?.address
+        } else if loopbackReachable, localUtun != nil {
+            kind = .localLoopback
+            utunAddress = localUtun?.address
+        } else if loopbackReachable, remoteUtun != nil {
+            kind = .remoteLoopback
+            utunAddress = remoteUtun?.address
         } else {
+            // A probe with no live utun is not OpenWrt. After Control Center
+            // turns the VPN off, leftover path-ready must not keep the badge.
             kind = .none
             utunAddress = localUtun?.address ?? remoteUtun?.address
         }

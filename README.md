@@ -105,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.6** (build **12**)
+Version: **1.1.6** (build **13**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -177,6 +177,13 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.6 (13)
+
+- Connect no longer calls `SimulateLocation` while `remotepairingd` is asleep. After selecting a place, Locus runs the Cellular Shortcut instead of immediately showing `device socket io failed`.
+- If the daemon is asleep on OpenWrt, or a keep-VPN blink already failed, Locus escalates to `phase1` so LocalDevVPN takes the slot and wakes the daemon. The existing 4-input Shortcut is unchanged.
+- While spoofing after that handoff, Locus restores Cellular Data only and keeps LocalDevVPN. `restore_vpn` / `td-home` waits until Stop, because switching back to WireGuard drops the developer tunnel.
+- VPN classification requires a live `utun`. Turning the VPN off in Control Center no longer leaves a stale `Cellular • OpenWrt VPN` badge. Connect and foreground refresh take a fresh interface snapshot.
 
 ### 1.1.6 (12)
 

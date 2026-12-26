@@ -272,28 +272,25 @@ final class ConnectionJournalTests: XCTestCase {
 
     func testWireGuardHandoffPlan() {
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true),
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: true),
             .keepRemoteVPN
         )
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: false).shortcutInput,
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: false, daemonReady: true).shortcutInput,
             CellularConnectMachine.phase1KeepVPNInput
+        )
+        // Daemon asleep on OpenWrt: escalate to LocalDevVPN instead of keep-VPN.
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: false).shortcutInput,
+            CellularConnectMachine.phase1Input
         )
 
-        let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true)
+        let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true, daemonReady: true)
         XCTAssertEqual(otherVPN, .keepRemoteVPN)
-        // A remote utun that is not yet a confirmed loopback is still the user's
-        // WireGuard tunnel. Keep it instead of opening LocalDevVPN over it.
         XCTAssertEqual(otherVPN.shortcutInput, CellularConnectMachine.phase1KeepVPNInput)
         XCTAssertEqual(
-            otherVPN.shortcutInput(builtInLoopbackStarted: true),
-            CellularConnectMachine.phase1KeepVPNInput
-        )
-        // `keepRemoteVPN` does not hand off to LocalDevVPN, so a failed built-in
-        // loopback start still keeps the user's WireGuard tunnel.
-        XCTAssertEqual(
-            otherVPN.shortcutInput(builtInLoopbackStarted: false),
-            CellularConnectMachine.phase1KeepVPNInput
+            CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true, daemonReady: false),
+            .blinkAndEnableLocalDevVPN
         )
 
         XCTAssertEqual(

@@ -143,15 +143,19 @@ enum ConnectionJournal {
     /// Restore to run once the daemon retry finishes, whether it connected or timed out.
     /// A failed blink must still turn Cellular Data back on.
     ///
-    /// `restore_vpn` is reserved for a session that actually enabled LocalDevVPN
-    /// (or LocalDevVPN is still active) and a remote VPN was up. The existing
-    /// 4-branch Shortcut stays compatible: OpenWrt keep-VPN uses `restore_cellular`.
+    /// `restore_vpn` disables LocalDevVPN and reconnects WireGuard, which drops
+    /// an active developer tunnel. While spoofing, keep LocalDevVPN and only
+    /// turn Cellular Data back on. Restore `td-home` later on Stop.
     static func restoreActionAfterBlink(
         for session: BootstrapSession,
         daemonConnected: Bool,
-        localDevVPNActive: Bool = false
+        localDevVPNActive: Bool = false,
+        preserveLocalDevVPNForSpoof: Bool = false
     ) -> RestoreAction {
         _ = daemonConnected
+        if preserveLocalDevVPNForSpoof {
+            return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
+        }
         let localDevVPNUsed = session.launchedLocalDevVPN == true || localDevVPNActive
         if localDevVPNUsed, remoteVPNWasUp(session.initialSnapshot) {
             return .restoreVPN
@@ -329,6 +333,21 @@ enum TeleportHandshakePolicy {
         return true
     }
 
+    /// Never call `SimulateLocation` while `remotepairingd` is asleep.
+    static func shouldAttemptTeleport(daemonReady: Bool) -> Bool {
+        daemonReady
+    }
+
+    /// After Connect returns, a pending pin must wait for the Shortcut / daemon.
+    /// Teleporting immediately produces `device socket io failed` and skips the blink.
+    static func shouldTeleportAfterConnectReturns(
+        daemonReady: Bool,
+        shortcutInFlight: Bool,
+        simulationActive: Bool
+    ) -> Bool {
+        daemonReady && !shortcutInFlight && !simulationActive
+    }
+
     /// Drop only an identical duplicate callback. A `stage=done` that arrives
     /// within a second of `stage=blinked` must still be handled: OpenWrt
     /// `restore_cellular` can return that quickly.
@@ -392,22 +411,25 @@ enum CellularBlinkPlan: String, Equatable, Sendable {
         return shortcutInput
     }
 
-    static func plan(vpnKind: VPNKind, remoteRouteToPeer: Bool) -> CellularBlinkPlan {
-        // Only a confirmed remote loopback path (probe reached the phone) keeps the VPN.
-        // A remote route whose probe failed is `.vpnNoLoopback`; keeping that VPN and
-        // never starting a loopback leaves the daemon unreachable.
+    static func plan(
+        vpnKind: VPNKind,
+        remoteRouteToPeer: Bool,
+        daemonReady: Bool = false,
+        keepVPNBlinkFailed: Bool = false
+    ) -> CellularBlinkPlan {
+        // Keeping OpenWrt (`phase1_keep_vpn`) does not wake `remotepairingd` on
+        // 5G. If the daemon is asleep, or a keep-VPN blink already failed,
+        // escalate to `phase1` so LocalDevVPN takes the slot and wakes it.
+        if !daemonReady || keepVPNBlinkFailed {
+            return .blinkAndEnableLocalDevVPN
+        }
         if vpnKind == .remoteLoopback {
             return .keepRemoteVPN
         }
-        // `Cellular • VPN` is a remote utun whose loopback probe has not succeeded
-        // yet. That is still td-home / OpenWrt after a blink. Do not hand the slot
-        // to LocalDevVPN: enabling it disables the WireGuard profile, and the later
-        // Connect to VPN then fails with NEVPNErrorDomain error 2.
         if vpnKind == .vpnNoLoopback {
             return .keepRemoteVPN
         }
         if vpnKind == .none && remoteRouteToPeer {
-            // Route exists but no utun address was classified; treat as remote path.
             return .keepRemoteVPN
         }
         return .blinkAndEnableLocalDevVPN
