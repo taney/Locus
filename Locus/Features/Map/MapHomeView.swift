@@ -4,6 +4,8 @@ import SwiftUI
 struct MapHomeView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
 
     @StateObject private var search = PlaceSearchCompleter()
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
@@ -352,6 +354,7 @@ struct MapHomeView: View {
                     session.addFavorite(name: title, coordinate: coord)
                     session.pushNamedRecent(name: title, coordinate: coord)
                 }
+                await connect.teleportOrConnect(vpn: vpn, session: session, pairing: pairing)
             }
         }
     }

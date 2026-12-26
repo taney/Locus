@@ -315,6 +315,54 @@ enum BootstrapStageMachine {
     }
 }
 
+/// Rules for treating Connect / Teleport as successful.
+/// An OpenWrt path (TCP RST) is not daemon-ready, and a dropped pin is not a
+/// system-wide spoof until `SimulateLocation` actually succeeds.
+enum TeleportHandshakePolicy {
+    static func daemonRetrySucceeded(
+        daemonReady: Bool,
+        hasPendingTeleport: Bool,
+        simulationActive: Bool
+    ) -> Bool {
+        guard daemonReady else { return false }
+        if hasPendingTeleport { return simulationActive }
+        return true
+    }
+
+    /// Drop only an identical duplicate callback. A `stage=done` that arrives
+    /// within a second of `stage=blinked` must still be handled: OpenWrt
+    /// `restore_cellular` can return that quickly.
+    static func shouldDropDuplicateCallback(
+        stage: String?,
+        lastStage: String?,
+        lastAt: Date?,
+        now: Date = Date(),
+        window: TimeInterval = 1.0
+    ) -> Bool {
+        guard let lastAt, now.timeIntervalSince(lastAt) < window else { return false }
+        return lastStage == stage
+    }
+
+    static func shouldQueueCallback(handshakeInFlight: Bool) -> Bool {
+        handshakeInFlight
+    }
+
+    static func statusLabel(
+        isConnecting: Bool,
+        needsHeal: Bool,
+        daemonReady: Bool,
+        pathReady: Bool,
+        badge: String
+    ) -> String {
+        if isConnecting { return "Connecting…" }
+        if needsHeal { return "Needs Heal" }
+        if pathReady && !daemonReady {
+            return "\(badge) · daemon asleep"
+        }
+        return badge
+    }
+}
+
 /// Which Shortcut input starts a cellular blink, based on the VPN that was up.
 enum CellularBlinkPlan: String, Equatable, Sendable {
     /// OpenWrt WireGuard already reflects `10.7.0.1`. Keep it; only blink Cellular Data.

@@ -105,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.6** (build **11**)
+Version: **1.1.6** (build **12**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -177,6 +177,13 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.6 (12)
+
+- Selecting a search result now teleports when the developer tunnel is ready, and otherwise runs Connect first. Dropping a pin at Disneyland no longer looks finished while Apple Maps still shows the real location.
+- `stage=done` is no longer discarded when it arrives within a second of `stage=blinked`. OpenWrt `restore_cellular` can return that quickly; dropping `done` left the journal unfinished until the 18s watchdog flashed **Needs Heal**.
+- Connect / Teleport succeed only when `remotepairingd` is actually listening. An OpenWrt path with the daemon asleep shows `daemon asleep` and keeps **Connect**. A pending pin is spoofed only after `SimulateLocation` succeeds.
+- If the daemon is still down after restore, or teleport fails, Locus retries Connect once and then surfaces the real error.
 
 ### 1.1.6 (11)
 

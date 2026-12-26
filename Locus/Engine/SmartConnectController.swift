@@ -27,9 +27,12 @@ final class SmartConnectController: ObservableObject {
 
     private var handshakeInFlight = false
     private var lastConnectCallback: Date?
+    private var lastConnectStage: String?
+    private var queuedConnectStages: [String?] = []
     private var didAutoConnect = false
     private var didLaunchHeal = false
     private var healInFlight = false
+    private var didAutoReblinkAfterRestore = false
     private var pathCancellable: AnyCancellable?
     private var activeSession: BootstrapSession?
     /// Set when the daemon retry failed, so `stage=done` can keep Needs Heal after Cellular Data is restored.
@@ -57,9 +60,13 @@ final class SmartConnectController: ObservableObject {
     var path: NetworkPathKind { pathObserver.path }
 
     var statusLabel: String {
-        if isConnecting { return "Connecting…" }
-        if needsHeal { return "Needs Heal" }
-        return snapshot.badge
+        TeleportHandshakePolicy.statusLabel(
+            isConnecting: isConnecting,
+            needsHeal: needsHeal,
+            daemonReady: loopbackReady,
+            pathReady: loopbackPathReady,
+            badge: snapshot.badge
+        )
     }
 
     func refreshAutoConnectDefault(hasPairingFile: Bool) {
@@ -235,6 +242,7 @@ final class SmartConnectController: ObservableObject {
 
         isConnecting = true
         statusMessage = nil
+        didAutoReblinkAfterRestore = false
         defer { isConnecting = false }
 
         await refreshLoopback(vpn: vpn)
@@ -261,20 +269,48 @@ final class SmartConnectController: ObservableObject {
     func handleOpenURL(_ url: URL, session: SpoofSession, pairing: PairingStore, vpn: LoopbackVPNController) -> Bool {
         guard CellularConnectMachine.isConnectURL(url) else { return false }
         bind(vpn: vpn, session: session, pairing: pairing)
-        if handshakeInFlight {
+        let stage = CellularConnectMachine.connectStage(from: url)
+        if TeleportHandshakePolicy.shouldQueueCallback(handshakeInFlight: handshakeInFlight) {
+            queuedConnectStages.append(stage)
             return true
         }
-        if let lastConnectCallback, Date().timeIntervalSince(lastConnectCallback) < 1.0 {
+        if TeleportHandshakePolicy.shouldDropDuplicateCallback(
+            stage: stage,
+            lastStage: lastConnectStage,
+            lastAt: lastConnectCallback
+        ) {
             return true
         }
         lastConnectCallback = Date()
-        let stage = CellularConnectMachine.connectStage(from: url)
+        lastConnectStage = stage
         handshakeInFlight = true
         Task {
-            await handleStage(stage, session: session, pairing: pairing, vpn: vpn)
-            handshakeInFlight = false
+            await drainConnectStages(startingWith: stage, session: session, pairing: pairing, vpn: vpn)
         }
         return true
+    }
+
+    /// Selecting a search result or tapping Teleport must actually run
+    /// `SimulateLocation`. If the daemon is asleep, Connect / heal first.
+    func teleportOrConnect(
+        vpn: LoopbackVPNController,
+        session: SpoofSession,
+        pairing: PairingStore
+    ) async {
+        bind(vpn: vpn, session: session, pairing: pairing)
+        guard session.pin != nil || session.simulated != nil else {
+            session.lastError = "Tap the map to drop a pin first."
+            return
+        }
+        await refreshLoopback(vpn: vpn)
+        if loopbackReady {
+            await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
+            return
+        }
+        await connect(vpn: vpn, session: session, pairing: pairing)
+        if session.status != .active, session.pin != nil || session.simulated != nil {
+            await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
+        }
     }
 
     func handleBecameActive(session: SpoofSession, pairing: PairingStore, vpn: LoopbackVPNController) {
@@ -296,8 +332,7 @@ final class SmartConnectController: ObservableObject {
             }
             if machine.handleReturnToApp(), !handshakeInFlight {
                 handshakeInFlight = true
-                await handleStage("blinked", session: session, pairing: pairing, vpn: vpn)
-                handshakeInFlight = false
+                await drainConnectStages(startingWith: "blinked", session: session, pairing: pairing, vpn: vpn)
             }
         }
     }
@@ -401,6 +436,7 @@ final class SmartConnectController: ObservableObject {
         tunnelFailedBeforeRestore = false
 
         await waitForLiveLoopbackPath(vpn: vpn)
+        await waitForDaemon(vpn: vpn, timeout: 15)
 
         if shouldRetry {
             statusMessage = "Network restored. Retrying developer tunnel…"
@@ -409,10 +445,9 @@ final class SmartConnectController: ObservableObject {
             if connected {
                 needsHeal = false
                 await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+                await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
             } else {
-                needsHeal = true
-                machine.handshakeFailed(session.lastError ?? "Developer tunnel did not come up.")
-                statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Tap the status pill to heal."
+                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
             }
             return
         }
@@ -421,13 +456,15 @@ final class SmartConnectController: ObservableObject {
         needsHeal = false
         await finishHandshake(session: session, pairing: pairing, requireArmed: false)
         if !loopbackReady {
-            // One more automatic retry after the path has had a moment to settle.
-            await waitForLiveLoopbackPath(vpn: vpn, timeout: 6)
+            await waitForDaemon(vpn: vpn, timeout: 8)
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
-            if !connected {
-                needsHeal = true
-                statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Tap the status pill to heal."
+            if connected {
+                await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
+            } else {
+                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
             }
+        } else {
+            await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
         }
     }
 
@@ -468,16 +505,13 @@ final class SmartConnectController: ObservableObject {
         vpn: LoopbackVPNController
     ) async -> Bool {
         statusMessage = "Connecting developer tunnel…"
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(15)
         var delay: UInt64 = 300_000_000
         while Date() < deadline {
             await refreshLoopback(vpn: vpn)
             if loopbackReady {
                 await finishHandshake(session: session, pairing: pairing, requireArmed: false)
-                if session.status == .active {
-                    return true
-                }
-                if session.pin == nil, session.simulated == nil, loopbackReady {
+                if handshakeSucceeded(session: session) {
                     return true
                 }
             }
@@ -487,7 +521,15 @@ final class SmartConnectController: ObservableObject {
         if loopbackReady {
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
         }
-        return loopbackReady && (session.status == .active || session.pin == nil)
+        return handshakeSucceeded(session: session)
+    }
+
+    private func handshakeSucceeded(session: SpoofSession) -> Bool {
+        TeleportHandshakePolicy.daemonRetrySucceeded(
+            daemonReady: loopbackReady,
+            hasPendingTeleport: session.pin != nil || session.simulated != nil,
+            simulationActive: session.status == .active
+        )
     }
 
     private func runRestore(for session: BootstrapSession, daemonConnected: Bool = true) async {
@@ -641,11 +683,13 @@ final class SmartConnectController: ObservableObject {
             if session.status == .active {
                 machine.handshakeSucceeded()
                 loopbackReady = true
+                needsHeal = false
                 statusMessage = snapshot.badge
             } else {
                 let message = session.lastError ?? "Could not open the developer tunnel."
                 machine.handshakeFailed(message)
                 statusMessage = message
+                needsHeal = true
             }
             return
         }
@@ -659,6 +703,96 @@ final class SmartConnectController: ObservableObject {
         } else {
             machine.handshakeFailed("Loopback tunnel is not connected.")
             statusMessage = "Loopback tunnel is not connected."
+        }
+    }
+
+    private func drainConnectStages(
+        startingWith stage: String?,
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        var next: String?? = .some(stage)
+        while let current = next {
+            await handleStage(current, session: session, pairing: pairing, vpn: vpn)
+            if queuedConnectStages.isEmpty {
+                next = nil
+            } else {
+                next = .some(queuedConnectStages.removeFirst())
+            }
+        }
+        handshakeInFlight = false
+    }
+
+    private func waitForDaemon(vpn: LoopbackVPNController, timeout: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            await refreshLoopback(vpn: vpn)
+            if loopbackReady { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+    }
+
+    private func applyPendingTeleportIfNeeded(
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        guard session.pin != nil || session.simulated != nil else { return }
+        guard session.status != .active else { return }
+        await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
+    }
+
+    private func applyPendingTeleport(
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        guard let coordinate = session.simulated ?? session.pin else { return }
+        await refreshLoopback(vpn: vpn)
+        if !loopbackReady {
+            await waitForDaemon(vpn: vpn, timeout: 8)
+        }
+        session.teleport(to: coordinate, pairing: pairing)
+        if session.status == .active {
+            needsHeal = false
+            machine.handshakeSucceeded()
+            statusMessage = snapshot.badge
+            return
+        }
+        let message = session.lastError ?? "Could not open the developer tunnel."
+        statusMessage = message
+        needsHeal = true
+        machine.handshakeFailed(message)
+        if !didAutoReblinkAfterRestore {
+            didAutoReblinkAfterRestore = true
+            statusMessage = "Teleport failed. Retrying Connect…"
+            await connect(vpn: vpn, session: session, pairing: pairing)
+        }
+    }
+
+    private func recoverAfterFailedDaemonRetry(
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        needsHeal = true
+        machine.handshakeFailed(session.lastError ?? "Developer tunnel did not come up.")
+        statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Retrying Connect…"
+        if !didAutoReblinkAfterRestore {
+            didAutoReblinkAfterRestore = true
+            needsHeal = false
+            await connect(vpn: vpn, session: session, pairing: pairing)
+            if handshakeSucceeded(session: session) {
+                needsHeal = false
+                return
+            }
+        }
+        needsHeal = true
+        statusMessage = session.lastError
+            ?? "Cellular Data restored, but the developer tunnel did not come up. Tap the status pill to heal."
+        if session.pin != nil || session.simulated != nil {
+            session.lastError = statusMessage
         }
     }
 

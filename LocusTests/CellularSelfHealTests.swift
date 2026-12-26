@@ -322,4 +322,87 @@ final class CellularSelfHealTests: XCTestCase {
         XCTAssertEqual(session.phase, .awaitingBlink)
         XCTAssertNotNil(session.awaitingCallbackSince)
     }
+
+    func testOpenWrtPathReadyIsNotDaemonReadyOrSpoofSuccess() {
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: false,
+                hasPendingTeleport: true,
+                simulationActive: false
+            )
+        )
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: true,
+                simulationActive: false
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: true,
+                simulationActive: true
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: false,
+                simulationActive: false
+            )
+        )
+    }
+
+    func testDoneCallbackIsNotDroppedAfterBlinked() {
+        let blinkedAt = Date()
+        XCTAssertFalse(
+            TeleportHandshakePolicy.shouldDropDuplicateCallback(
+                stage: "done",
+                lastStage: "blinked",
+                lastAt: blinkedAt,
+                now: blinkedAt.addingTimeInterval(0.2)
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.shouldDropDuplicateCallback(
+                stage: "done",
+                lastStage: "done",
+                lastAt: blinkedAt,
+                now: blinkedAt.addingTimeInterval(0.2)
+            )
+        )
+        XCTAssertTrue(TeleportHandshakePolicy.shouldQueueCallback(handshakeInFlight: true))
+        XCTAssertFalse(TeleportHandshakePolicy.shouldQueueCallback(handshakeInFlight: false))
+    }
+
+    func testSearchTeleportDoesNotReportSuccessWithoutSimulateLocation() {
+        XCTAssertEqual(
+            TeleportHandshakePolicy.statusLabel(
+                isConnecting: false,
+                needsHeal: false,
+                daemonReady: false,
+                pathReady: true,
+                badge: "Cellular • OpenWrt VPN"
+            ),
+            "Cellular • OpenWrt VPN · daemon asleep"
+        )
+        XCTAssertEqual(
+            TeleportHandshakePolicy.statusLabel(
+                isConnecting: false,
+                needsHeal: true,
+                daemonReady: false,
+                pathReady: true,
+                badge: "Cellular • OpenWrt VPN"
+            ),
+            "Needs Heal"
+        )
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: false,
+                hasPendingTeleport: true,
+                simulationActive: true
+            )
+        )
+    }
 }
