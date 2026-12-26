@@ -1,0 +1,487 @@
+import XCTest
+@testable import Locus
+
+final class CellularSelfHealTests: XCTestCase {
+    private func snapshot(
+        wifi: Bool = false,
+        cellular: Bool = true,
+        vpn: VPNKind = .none,
+        utun: String? = nil,
+        restoreVPN: Bool = false,
+        loopback: Bool = false
+    ) -> NetworkSnapshot {
+        NetworkSnapshot(
+            hadWiFi: wifi,
+            hadCellular: cellular,
+            vpnKind: vpn,
+            utunAddress: utun,
+            shouldRestorePreviousVPN: restoreVPN,
+            loopbackReachable: loopback
+        )
+    }
+
+    private func openWrtSession(
+        launchedLocalDevVPN: Bool = false,
+        phase: BootstrapPhase = .awaitingBlink,
+        startedAt: Date = Date(),
+        launchID: UUID? = UUID()
+    ) -> BootstrapSession {
+        var session = BootstrapSession(
+            id: UUID(),
+            startedAt: startedAt,
+            phase: phase,
+            initialSnapshot: snapshot(
+                cellular: true,
+                vpn: .remoteLoopback,
+                utun: "10.8.0.2",
+                restoreVPN: true,
+                loopback: true
+            ),
+            launchID: launchID
+        )
+        session.launchedLocalDevVPN = launchedLocalDevVPN
+        session.restoreNetworkBeforeDaemonRetry = !launchedLocalDevVPN
+        return session
+    }
+
+    func testKeepVPNBlinkRestoresCellularBeforeDaemonRetry() {
+        let session = openWrtSession()
+        XCTAssertTrue(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
+            .restoreCellular
+        )
+        XCTAssertNotEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreVPN
+        )
+    }
+
+    func testLocalDevVPNHandoffRestoresVPNOnlyWhenRemoteVPNWasUp() {
+        var session = openWrtSession(launchedLocalDevVPN: true)
+        session.restoreNetworkBeforeDaemonRetry = false
+        XCTAssertFalse(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreVPN
+        )
+
+        session.initialSnapshot = snapshot(cellular: true, vpn: .none)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreCellular
+        )
+    }
+
+    func testRestoreVPNWhenLocalDevVPNIsCurrentlyActiveEvenIfFlagMissing() {
+        var session = openWrtSession(launchedLocalDevVPN: false)
+        session.launchedLocalDevVPN = nil
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: false,
+                localDevVPNActive: true
+            ),
+            .restoreVPN
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: false,
+                localDevVPNActive: false
+            ),
+            .restoreCellular
+        )
+    }
+
+    func testOpenWrtKeepVPNDoesNotSelectRestoreVPNFromSnapshotAlone() {
+        let live = snapshot(vpn: .vpnNoLoopback, utun: "10.8.0.2", restoreVPN: true)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: live, afterCellularBlink: true), .restoreCellular)
+        XCTAssertNotEqual(RestoreAction.restoreVPN.rawValue, "restore_remote_vpn")
+        XCTAssertEqual(RestoreAction.restoreCellular.rawValue, "restore_cellular")
+        XCTAssertEqual(RestoreAction.restoreVPN.rawValue, "restore_vpn")
+    }
+
+    func testColdLaunchClearsJournalWhenCellularOrWiFiIsAlreadyUp() {
+        let previous = UUID()
+        let current = UUID()
+        let session = openWrtSession(phase: .awaitingBlink, launchID: previous)
+        XCTAssertEqual(
+            ConnectionJournal.reconcileOnLaunch(
+                session: session,
+                live: snapshot(cellular: true, vpn: .remoteLoopback, loopback: true),
+                currentLaunchID: current
+            ),
+            .clear
+        )
+        XCTAssertEqual(
+            ConnectionJournal.reconcileOnLaunch(
+                session: session,
+                live: snapshot(wifi: true, cellular: false),
+                currentLaunchID: current
+            ),
+            .clear
+        )
+    }
+
+    func testColdLaunchRestoresCellularWhenRadiosAreActuallyOff() {
+        let session = openWrtSession(phase: .connectingDaemon, launchID: UUID())
+        XCTAssertEqual(
+            ConnectionJournal.reconcileOnLaunch(
+                session: session,
+                live: snapshot(wifi: false, cellular: false, vpn: .vpnNoLoopback),
+                currentLaunchID: UUID()
+            ),
+            .restoreNetwork
+        )
+    }
+
+    func testSameProcessLaunchDoesNotReconcileAwayAnInFlightBlink() {
+        let launch = UUID()
+        let session = openWrtSession(phase: .awaitingBlink, launchID: launch)
+        XCTAssertEqual(
+            ConnectionJournal.reconcileOnLaunch(
+                session: session,
+                live: snapshot(wifi: false, cellular: false),
+                currentLaunchID: launch
+            ),
+            .none
+        )
+    }
+
+    func testDoesNotSynthesizeBlinkedWhileShortcutStillRunning() {
+        let launched = Date()
+        let session = openWrtSession(phase: .awaitingBlink)
+        XCTAssertFalse(
+            ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
+                machineArmed: true,
+                session: session,
+                live: snapshot(cellular: true, vpn: .remoteLoopback, loopback: true),
+                shortcutLaunchedAt: launched,
+                now: launched.addingTimeInterval(0.4)
+            )
+        )
+        XCTAssertFalse(
+            ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
+                machineArmed: true,
+                session: session,
+                live: snapshot(cellular: true),
+                shortcutLaunchedAt: launched,
+                now: launched.addingTimeInterval(5)
+            )
+        )
+    }
+
+    func testSynthesizesBlinkedOnlyAfterBlinkActuallyTurnedCellularOff() {
+        let launched = Date().addingTimeInterval(-3)
+        let session = openWrtSession(phase: .awaitingBlink)
+        XCTAssertTrue(
+            ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
+                machineArmed: true,
+                session: session,
+                live: snapshot(wifi: false, cellular: false, vpn: .vpnNoLoopback),
+                shortcutLaunchedAt: launched
+            )
+        )
+        var restoring = session
+        restoring.phase = .awaitingRestore
+        XCTAssertFalse(
+            ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
+                machineArmed: true,
+                session: restoring,
+                live: snapshot(wifi: false, cellular: false),
+                shortcutLaunchedAt: launched
+            )
+        )
+    }
+
+    func testWatchdogTreatsMissingBlinkCallbackAsBlinkedWhenCellularIsOff() {
+        var session = openWrtSession(
+            phase: .awaitingBlink,
+            startedAt: Date().addingTimeInterval(-20)
+        )
+        session.awaitingCallbackSince = Date().addingTimeInterval(-19)
+        XCTAssertEqual(
+            ConnectionJournal.watchdogAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false, vpn: .vpnNoLoopback)
+            ),
+            .treatAsBlinked
+        )
+    }
+
+    func testWatchdogDoesNotFireBeforeBlinkDeadline() {
+        var session = openWrtSession(phase: .awaitingBlink)
+        session.awaitingCallbackSince = Date()
+        XCTAssertEqual(
+            ConnectionJournal.watchdogAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .none
+        )
+    }
+
+    func testWatchdogFinishesRestoreLocallyWhenNetworkAlreadyBack() {
+        var session = openWrtSession(phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        XCTAssertEqual(
+            ConnectionJournal.watchdogAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .remoteLoopback, loopback: true)
+            ),
+            .finishLocally
+        )
+    }
+
+    func testWatchdogRestoresCellularWhenRestoreCallbackNeverArrivesAndRadioIsOff() {
+        var session = openWrtSession(phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        XCTAssertEqual(
+            ConnectionJournal.watchdogAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .restoreNetwork
+        )
+    }
+
+    func testWatchdogRetriesDaemonWhenBlinkTimesOutButNetworkIsAlreadyUp() {
+        var session = openWrtSession(phase: .awaitingBlink)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        XCTAssertEqual(
+            ConnectionJournal.watchdogAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .remoteLoopback, loopback: true)
+            ),
+            .retryDaemon
+        )
+    }
+
+    func testLocalDevVPNWaitIgnoresOpenWrtLoopbackPath() {
+        XCTAssertFalse(
+            ConnectionJournal.localLoopbackIsReady(
+                localDevVPNConnected: false,
+                vpnKind: .remoteLoopback,
+                builtInConnected: false
+            )
+        )
+        XCTAssertFalse(
+            ConnectionJournal.localLoopbackIsReady(
+                localDevVPNConnected: false,
+                vpnKind: .vpnNoLoopback,
+                builtInConnected: false
+            )
+        )
+        XCTAssertTrue(
+            ConnectionJournal.localLoopbackIsReady(
+                localDevVPNConnected: true,
+                vpnKind: .localLoopback,
+                builtInConnected: false
+            )
+        )
+        XCTAssertTrue(
+            ConnectionJournal.localLoopbackIsReady(
+                localDevVPNConnected: false,
+                vpnKind: .none,
+                builtInConnected: true
+            )
+        )
+    }
+
+    func testBlinkDaemonRestoreDoneStillReachesIdle() {
+        var phase = BootstrapPhase.idle
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .startBlink)
+        XCTAssertEqual(phase, .awaitingBlink)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .stageBlinked)
+        XCTAssertEqual(phase, .connectingDaemon)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .daemonConnected)
+        XCTAssertEqual(phase, .awaitingRestore)
+        phase = BootstrapStageMachine.reduce(phase: phase, event: .stageDone)
+        XCTAssertEqual(phase, .idle)
+    }
+
+    func testExistingShortcutInputsStayCompatible() {
+        XCTAssertEqual(CellularConnectMachine.phase1Input, "phase1")
+        XCTAssertEqual(CellularConnectMachine.phase1KeepVPNInput, "phase1_keep_vpn")
+        XCTAssertEqual(RestoreAction.restoreCellular.rawValue, "restore_cellular")
+        XCTAssertEqual(RestoreAction.restoreVPN.rawValue, "restore_vpn")
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: true).shortcutInput,
+            "phase1_keep_vpn"
+        )
+    }
+
+    func testVPNOffWithoutUtunIsNotClassifiedAsOpenWrt() {
+        let snapshot = NetworkStateInspector.classify(
+            interfaces: [
+                InterfaceRecord(name: "pdp_ip0", address: "10.20.30.40", family: AF_INET),
+            ],
+            loopbackReachable: true,
+            restorePreviousVPN: true
+        )
+        XCTAssertEqual(snapshot.vpnKind, .none)
+        XCTAssertEqual(snapshot.badge, "Cellular • No Loopback")
+        XCTAssertFalse(ConnectionJournal.remoteVPNWasUp(snapshot))
+    }
+
+    func testDaemonAsleepOnOpenWrtEscalatesToLocalDevVPN() {
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(
+                vpnKind: .remoteLoopback,
+                remoteRouteToPeer: true,
+                daemonReady: false
+            ).shortcutInput,
+            "phase1"
+        )
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(
+                vpnKind: .vpnNoLoopback,
+                remoteRouteToPeer: true,
+                daemonReady: false,
+                keepVPNBlinkFailed: true
+            ).shortcutInput,
+            "phase1"
+        )
+    }
+
+    func testConnectDoesNotTeleportWhileDaemonAsleepOrShortcutInFlight() {
+        XCTAssertFalse(TeleportHandshakePolicy.shouldAttemptTeleport(daemonReady: false))
+        XCTAssertTrue(TeleportHandshakePolicy.shouldAttemptTeleport(daemonReady: true))
+        XCTAssertFalse(
+            TeleportHandshakePolicy.shouldTeleportAfterConnectReturns(
+                daemonReady: false,
+                shortcutInFlight: false,
+                simulationActive: false
+            )
+        )
+        XCTAssertFalse(
+            TeleportHandshakePolicy.shouldTeleportAfterConnectReturns(
+                daemonReady: true,
+                shortcutInFlight: true,
+                simulationActive: false
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.shouldTeleportAfterConnectReturns(
+                daemonReady: true,
+                shortcutInFlight: false,
+                simulationActive: false
+            )
+        )
+    }
+
+    func testSpoofingKeepsLocalDevVPNInsteadOfRestoreVPN() {
+        var session = openWrtSession(launchedLocalDevVPN: true)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: true,
+                preserveLocalDevVPNForSpoof: true
+            ),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: true,
+                preserveLocalDevVPNForSpoof: false
+            ),
+            .restoreVPN
+        )
+    }
+
+    func testMakeSessionPersistsLaunchIdentifier() {
+        let launch = UUID()
+        let session = ConnectionJournal.makeSession(
+            from: snapshot(vpn: .remoteLoopback, loopback: true),
+            launchID: launch
+        )
+        XCTAssertEqual(session.launchID, launch)
+        XCTAssertEqual(session.phase, .awaitingBlink)
+        XCTAssertNotNil(session.awaitingCallbackSince)
+    }
+
+    func testOpenWrtPathReadyIsNotDaemonReadyOrSpoofSuccess() {
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: false,
+                hasPendingTeleport: true,
+                simulationActive: false
+            )
+        )
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: true,
+                simulationActive: false
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: true,
+                simulationActive: true
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: true,
+                hasPendingTeleport: false,
+                simulationActive: false
+            )
+        )
+    }
+
+    func testDoneCallbackIsNotDroppedAfterBlinked() {
+        let blinkedAt = Date()
+        XCTAssertFalse(
+            TeleportHandshakePolicy.shouldDropDuplicateCallback(
+                stage: "done",
+                lastStage: "blinked",
+                lastAt: blinkedAt,
+                now: blinkedAt.addingTimeInterval(0.2)
+            )
+        )
+        XCTAssertTrue(
+            TeleportHandshakePolicy.shouldDropDuplicateCallback(
+                stage: "done",
+                lastStage: "done",
+                lastAt: blinkedAt,
+                now: blinkedAt.addingTimeInterval(0.2)
+            )
+        )
+        XCTAssertTrue(TeleportHandshakePolicy.shouldQueueCallback(handshakeInFlight: true))
+        XCTAssertFalse(TeleportHandshakePolicy.shouldQueueCallback(handshakeInFlight: false))
+    }
+
+    func testSearchTeleportDoesNotReportSuccessWithoutSimulateLocation() {
+        XCTAssertEqual(
+            TeleportHandshakePolicy.statusLabel(
+                isConnecting: false,
+                needsHeal: false,
+                daemonReady: false,
+                pathReady: true,
+                badge: "Cellular • OpenWrt VPN"
+            ),
+            "Cellular • OpenWrt VPN · daemon asleep"
+        )
+        XCTAssertEqual(
+            TeleportHandshakePolicy.statusLabel(
+                isConnecting: false,
+                needsHeal: true,
+                daemonReady: false,
+                pathReady: true,
+                badge: "Cellular • OpenWrt VPN"
+            ),
+            "Needs Heal"
+        )
+        XCTAssertFalse(
+            TeleportHandshakePolicy.daemonRetrySucceeded(
+                daemonReady: false,
+                hasPendingTeleport: true,
+                simulationActive: true
+            )
+        )
+    }
+}

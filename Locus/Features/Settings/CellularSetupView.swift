@@ -16,7 +16,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cellular Connect")
                             .font(.title.weight(.bold))
-                        Text("Import the unified Locus Cellular Connect Shortcut. Locus sends phase1, restore_cellular, or restore_vpn as Shortcut Input and waits for locus://connect?stage=blinked / stage=done.")
+                        Text("Import the unified Locus Cellular Connect Shortcut. Locus sends phase1, phase1_keep_vpn, restore_cellular, or restore_vpn and waits for locus://connect?stage=blinked / stage=done. An already-imported Shortcut with those four inputs does not need to be replaced.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -28,9 +28,10 @@ struct CellularSetupView: View {
 
                     VStack(alignment: .leading, spacing: 14) {
                         step(1, "phase1 / phase1_keep_vpn", "Cellular Data Off → optional localdevvpn://enable → locus://connect?stage=blinked. OpenWrt keeps the WireGuard tunnel.")
-                        step(2, "Locus", "Retries 10.7.0.1:49152 and the DVT handshake")
-                        step(3, "restore_cellular or restore_vpn", "Turns Cellular Data back on; restore_vpn also reconnects your WireGuard profile")
-                        step(4, "stage=done", "Locus marks the session idle")
+                        step(2, "OpenWrt restore", "If this blink kept OpenWrt, Locus immediately runs restore_cellular so Cellular Data is back on before the daemon retry.")
+                        step(3, "Locus", "Waits for LocalDevVPN only when this blink started it, then retries 10.7.0.1:49152 and the DVT handshake")
+                        step(4, "restore_cellular or restore_vpn", "Turns Cellular Data back on. restore_vpn runs only after LocalDevVPN was started, and reconnects your WireGuard profile.")
+                        step(5, "stage=done", "Locus waits for the live loopback path and retries the developer tunnel before reporting a failure.")
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +40,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On import, pick your OpenWrt WireGuard profile once. If OpenWrt already reflects 10.7.0.1, Locus keeps that VPN and only blinks Cellular Data. Enable Restore Previous VPN if a handoff had to drop WireGuard.")
+                        Text("On a fresh import, pick your OpenWrt WireGuard profile once. If OpenWrt already reflects 10.7.0.1, Locus keeps that VPN, blinks Cellular Data, then restores Cellular Data with restore_cellular. restore_vpn is used only when Locus started LocalDevVPN and needs to put WireGuard back.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }

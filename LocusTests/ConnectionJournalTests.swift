@@ -54,7 +54,8 @@ final class ConnectionJournalTests: XCTestCase {
         XCTAssertEqual(snapshot.vpnKind, .vpnNoLoopback)
         XCTAssertEqual(snapshot.badge, "Cellular • VPN")
         XCTAssertTrue(snapshot.shouldRestorePreviousVPN)
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreCellular)
+        XCTAssertTrue(ConnectionJournal.remoteVPNWasUp(snapshot))
     }
 
     func testRemoteLoopbackRestoresVPN() {
@@ -65,8 +66,12 @@ final class ConnectionJournalTests: XCTestCase {
             loopbackReachable: true,
             restorePreviousVPN: true
         )
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+        XCTAssertEqual(
+            ConnectionJournal.restoreAction(for: snapshot, afterCellularBlink: true),
+            .restoreCellular
+        )
         XCTAssertTrue(ConnectionJournal.shouldRestorePreviousVPN(snapshot))
+        XCTAssertTrue(ConnectionJournal.remoteVPNWasUp(snapshot))
     }
 
     func testNoInitialLoopbackRestoresCellularOnly() {
@@ -223,8 +228,16 @@ final class ConnectionJournalTests: XCTestCase {
             loopbackReachable: false,
             restorePreviousVPN: true
         )
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: on, afterCellularBlink: true), .restoreVPN)
-        let failed = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: on)
+        // Keep-VPN never started LocalDevVPN, so restore Cellular Data only.
+        // `restore_vpn` would open localdevvpn://disable and strand LocalDevVPN.
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: on, afterCellularBlink: true), .restoreCellular)
+        var failed = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: on)
+        failed.launchedLocalDevVPN = false
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: failed, daemonConnected: false),
+            .restoreCellular
+        )
+        failed.launchedLocalDevVPN = true
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: failed, daemonConnected: false),
             .restoreVPN
@@ -259,28 +272,25 @@ final class ConnectionJournalTests: XCTestCase {
 
     func testWireGuardHandoffPlan() {
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true),
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: true),
             .keepRemoteVPN
         )
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: false).shortcutInput,
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: false, daemonReady: true).shortcutInput,
             CellularConnectMachine.phase1KeepVPNInput
+        )
+        // Daemon asleep on OpenWrt: escalate to LocalDevVPN instead of keep-VPN.
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: false).shortcutInput,
+            CellularConnectMachine.phase1Input
         )
 
-        let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true)
+        let otherVPN = CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true, daemonReady: true)
         XCTAssertEqual(otherVPN, .keepRemoteVPN)
-        // A remote utun that is not yet a confirmed loopback is still the user's
-        // WireGuard tunnel. Keep it instead of opening LocalDevVPN over it.
         XCTAssertEqual(otherVPN.shortcutInput, CellularConnectMachine.phase1KeepVPNInput)
         XCTAssertEqual(
-            otherVPN.shortcutInput(builtInLoopbackStarted: true),
-            CellularConnectMachine.phase1KeepVPNInput
-        )
-        // `keepRemoteVPN` does not hand off to LocalDevVPN, so a failed built-in
-        // loopback start still keeps the user's WireGuard tunnel.
-        XCTAssertEqual(
-            otherVPN.shortcutInput(builtInLoopbackStarted: false),
-            CellularConnectMachine.phase1KeepVPNInput
+            CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true, daemonReady: false),
+            .blinkAndEnableLocalDevVPN
         )
 
         XCTAssertEqual(
