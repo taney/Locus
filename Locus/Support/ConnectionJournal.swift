@@ -14,7 +14,15 @@ struct BootstrapSession: Codable, Equatable, Sendable {
     var phase: BootstrapPhase
     var initialSnapshot: NetworkSnapshot
     /// True when this blink asked the Shortcut for `phase1`, which opens LocalDevVPN.
-    var launchedLocalDevVPN: Bool?
+    var launchedLocalDevVPN: Bool? = nil
+    /// Process that created this session. A mismatch on launch means Locus was killed.
+    var launchID: UUID? = nil
+    /// OpenWrt / keep-VPN blink: restore Cellular Data before judging the daemon.
+    var restoreNetworkBeforeDaemonRetry: Bool? = nil
+    /// When Locus started waiting for the current Shortcut callback.
+    var awaitingCallbackSince: Date? = nil
+    /// After `restore_cellular` / `restore_vpn`, retry the developer tunnel on `stage=done`.
+    var pendingDaemonRetryAfterRestore: Bool? = nil
 }
 
 enum RestoreAction: String, Equatable, Sendable {
@@ -23,10 +31,43 @@ enum RestoreAction: String, Equatable, Sendable {
     case none
 }
 
+enum JournalLaunchAction: Equatable, Sendable {
+    case none
+    case clear
+    case restoreNetwork
+}
+
+enum CallbackWatchdogAction: Equatable, Sendable {
+    case none
+    case treatAsBlinked
+    case restoreNetwork
+    case finishLocally
+    case retryDaemon
+}
+
+enum ProcessLaunch {
+    static let currentID = UUID()
+    static let defaultsKey = "locus.processLaunchID"
+
+    @discardableResult
+    static func rotate(defaults: UserDefaults = .standard) -> UUID {
+        defaults.set(currentID.uuidString, forKey: defaultsKey)
+        return currentID
+    }
+
+    static func storedID(defaults: UserDefaults = .standard) -> UUID? {
+        defaults.string(forKey: defaultsKey).flatMap(UUID.init(uuidString:))
+    }
+}
+
 enum ConnectionJournal {
     static let defaultsKey = "locus.bootstrapSession"
     static let stallTimeout: TimeInterval = 25
     static let staleTimeout: TimeInterval = 90
+    /// `phase1` waits 8s for LocalDevVPN; keep a little slack for Shortcuts hops.
+    static let blinkCallbackTimeout: TimeInterval = 18
+    /// `restore_vpn` waits 3s after disabling LocalDevVPN, then reconnects WireGuard.
+    static let restoreCallbackTimeout: TimeInterval = 18
 
     static func load(defaults: UserDefaults = .standard) -> BootstrapSession? {
         guard let data = defaults.data(forKey: defaultsKey) else { return nil }
@@ -43,14 +84,20 @@ enum ConnectionJournal {
         defaults.removeObject(forKey: defaultsKey)
     }
 
-    static func makeSession(from snapshot: NetworkSnapshot, now: Date = Date()) -> BootstrapSession {
+    static func makeSession(
+        from snapshot: NetworkSnapshot,
+        now: Date = Date(),
+        launchID: UUID = ProcessLaunch.currentID
+    ) -> BootstrapSession {
         var initial = snapshot
         initial.shouldRestorePreviousVPN = shouldRestorePreviousVPN(snapshot)
         return BootstrapSession(
             id: UUID(),
             startedAt: now,
             phase: .awaitingBlink,
-            initialSnapshot: initial
+            initialSnapshot: initial,
+            launchID: launchID,
+            awaitingCallbackSince: now
         )
     }
 
@@ -68,18 +115,22 @@ enum ConnectionJournal {
         snapshot.vpnKind == .remoteLoopback || snapshot.vpnKind == .vpnNoLoopback
     }
 
+    /// Keep-VPN / OpenWrt blinks must not retry the developer tunnel until
+    /// Cellular Data is back and the remote loopback path can recover.
+    static func shouldRestoreNetworkBeforeDaemonRetry(_ session: BootstrapSession) -> Bool {
+        if session.restoreNetworkBeforeDaemonRetry == true { return true }
+        if session.launchedLocalDevVPN == true { return false }
+        return remoteVPNWasUp(session.initialSnapshot)
+    }
+
     static func restoreAction(for snapshot: NetworkSnapshot) -> RestoreAction {
         restoreAction(for: snapshot, afterCellularBlink: false)
     }
 
-    /// Every journal session is created by `runCellularShortcut`, so the Shortcut
-    /// turned Cellular Data off. `hadCellular` can be stale (WireGuard can hide the
-    /// `pdp_ip` address, or the path can read as `.other`), so after a blink never
-    /// return `.none` while Wi‑Fi is off — always turn Cellular Data back on.
+    /// Snapshot-only restore. Never selects `restore_vpn` here: that Shortcut
+    /// branch always opens `localdevvpn://disable`, which must not run unless
+    /// this session started LocalDevVPN or LocalDevVPN is currently active.
     static func restoreAction(for snapshot: NetworkSnapshot, afterCellularBlink: Bool) -> RestoreAction {
-        if shouldRestorePreviousVPN(snapshot) {
-            return .restoreVPN
-        }
         if snapshot.hadCellular {
             return .restoreCellular
         }
@@ -91,12 +142,18 @@ enum ConnectionJournal {
 
     /// Restore to run once the daemon retry finishes, whether it connected or timed out.
     /// A failed blink must still turn Cellular Data back on.
-    static func restoreActionAfterBlink(for session: BootstrapSession, daemonConnected: Bool) -> RestoreAction {
+    ///
+    /// `restore_vpn` is reserved for a session that actually enabled LocalDevVPN
+    /// (or LocalDevVPN is still active) and a remote VPN was up. The existing
+    /// 4-branch Shortcut stays compatible: OpenWrt keep-VPN uses `restore_cellular`.
+    static func restoreActionAfterBlink(
+        for session: BootstrapSession,
+        daemonConnected: Bool,
+        localDevVPNActive: Bool = false
+    ) -> RestoreAction {
         _ = daemonConnected
-        // LocalDevVPN takes the single iOS VPN slot and disables the previous
-        // WireGuard profile. If a remote VPN was up, put it back even when the
-        // Restore Previous VPN toggle is off.
-        if session.launchedLocalDevVPN == true, remoteVPNWasUp(session.initialSnapshot) {
+        let localDevVPNUsed = session.launchedLocalDevVPN == true || localDevVPNActive
+        if localDevVPNUsed, remoteVPNWasUp(session.initialSnapshot) {
             return .restoreVPN
         }
         return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
@@ -104,6 +161,14 @@ enum ConnectionJournal {
 
     static func isUnfinished(_ session: BootstrapSession) -> Bool {
         session.phase != .idle
+    }
+
+    static func networkIsUp(_ live: NetworkSnapshot) -> Bool {
+        live.hadWiFi || live.hadCellular
+    }
+
+    static func cellularIsOff(_ live: NetworkSnapshot) -> Bool {
+        !live.hadCellular && !live.hadWiFi
     }
 
     /// After a kill, or after 25s stalled in blink/daemon, turn Cellular back on
@@ -118,7 +183,7 @@ enum ConnectionJournal {
         // The journal only exists after a cellular blink, so a stale `hadCellular`
         // must not stop the heal from turning Cellular Data back on.
         guard session.initialSnapshot.hadCellular || !session.initialSnapshot.hadWiFi else { return false }
-        guard !live.hadCellular, !live.hadWiFi else { return false }
+        guard cellularIsOff(live) else { return false }
         let age = now.timeIntervalSince(session.startedAt)
         let stalled = session.phase == .awaitingBlink || session.phase == .connectingDaemon
             || session.phase == .failed || session.phase == .awaitingRestore
@@ -132,8 +197,93 @@ enum ConnectionJournal {
     ) -> Bool {
         guard isUnfinished(session) else { return false }
         let age = now.timeIntervalSince(session.startedAt)
-        let healthy = live.hadWiFi || live.hadCellular || live.loopbackReachable
-        return age > staleTimeout && healthy
+        return age > staleTimeout && networkIsUp(live)
+    }
+
+    /// Cold launch / force-kill: reconcile immediately against live radios.
+    /// Do not wait 25s–90s, and do not block Connect while Cellular/Wi-Fi is already up.
+    static func reconcileOnLaunch(
+        session: BootstrapSession?,
+        live: NetworkSnapshot,
+        currentLaunchID: UUID = ProcessLaunch.currentID
+    ) -> JournalLaunchAction {
+        guard let session, isUnfinished(session) else { return .none }
+        if session.launchID == currentLaunchID {
+            return .none
+        }
+        if networkIsUp(live) {
+            return .clear
+        }
+        return .restoreNetwork
+    }
+
+    /// Returning to Locus must not invent `blinked` while Shortcuts is still running.
+    /// A real `locus://connect?stage=blinked` callback is accepted separately.
+    static func shouldSynthesizeBlinkedOnBecameActive(
+        machineArmed: Bool,
+        session: BootstrapSession?,
+        live: NetworkSnapshot,
+        shortcutLaunchedAt: Date?,
+        now: Date = Date(),
+        minimumBlinkElapsed: TimeInterval = 2.0
+    ) -> Bool {
+        guard machineArmed else { return false }
+        guard let session, session.phase == .awaitingBlink else { return false }
+        if let shortcutLaunchedAt, now.timeIntervalSince(shortcutLaunchedAt) < minimumBlinkElapsed {
+            return false
+        }
+        // Cellular-only blink turns Cellular Data off. If Cellular or Wi-Fi is
+        // still up, the Shortcut has not finished the blink yet.
+        return cellularIsOff(live)
+    }
+
+    static func watchdogAction(
+        session: BootstrapSession,
+        live: NetworkSnapshot,
+        now: Date = Date()
+    ) -> CallbackWatchdogAction {
+        guard isUnfinished(session) else { return .none }
+        let started = session.awaitingCallbackSince ?? session.startedAt
+        let age = now.timeIntervalSince(started)
+        switch session.phase {
+        case .awaitingBlink:
+            guard age >= blinkCallbackTimeout else { return .none }
+            if cellularIsOff(live) {
+                return .treatAsBlinked
+            }
+            if networkIsUp(live) {
+                return shouldRestoreNetworkBeforeDaemonRetry(session) ? .retryDaemon : .finishLocally
+            }
+            return .restoreNetwork
+        case .awaitingRestore:
+            guard age >= restoreCallbackTimeout else { return .none }
+            if networkIsUp(live) {
+                return .finishLocally
+            }
+            return .restoreNetwork
+        case .connectingDaemon:
+            guard age >= stallTimeout else { return .none }
+            if cellularIsOff(live) {
+                return .restoreNetwork
+            }
+            return .retryDaemon
+        case .failed:
+            if cellularIsOff(live) {
+                return .restoreNetwork
+            }
+            return .none
+        case .idle:
+            return .none
+        }
+    }
+
+    /// LocalDevVPN wait must ignore a generic loopback path that OpenWrt can satisfy.
+    static func localLoopbackIsReady(
+        localDevVPNConnected: Bool,
+        vpnKind: VPNKind,
+        builtInConnected: Bool
+    ) -> Bool {
+        localDevVPNConnected || vpnKind == .localLoopback || builtInConnected
     }
 }
 

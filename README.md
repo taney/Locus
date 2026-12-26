@@ -68,22 +68,22 @@ The map screen has a single **Connect** button. The status pill shows a live bad
 
 1. **Snapshot.** Before leaving the app, Locus records Wi‑Fi (`en0`), Cellular (`pdp_ip*`), and VPN/loopback (`utun*` plus a TCP probe to `10.7.0.1:49152`) in a persisted `BootstrapSession`. A WireGuard route to `10.7.0.1` is **not** treated as a local loopback VPN, and a TCP reset is **not** treated as daemon-ready.
 2. **Connect.** If `remotepairingd` already accepts `49152`, Locus connects immediately. On Wi‑Fi with no daemon it starts the VPN only. On Cellular with no daemon it runs the unified Shortcut (`phase1`, or `phase1_keep_vpn` when OpenWrt already reflects `10.7.0.1`).
-3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. Locus retries the RemotePairing probe and DVT handshake for up to 10 seconds instead of waiting on a blind timer.
-4. **Smart revert.** If a remote loopback VPN was already up (or **Restore Previous VPN** is on), Locus runs `restore_vpn` and puts that VPN back. If nothing was up, Locus runs `restore_cellular` when Cellular was on and **keeps LocalDevVPN**. The Shortcut finishes at `locus://connect?stage=done`.
-5. **Auto-heal.** The journal survives a force-kill. On launch or foreground, if Cellular was left off, Locus immediately runs the restore action. Sessions older than 90 seconds with a healthy network are cleared.
+3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. On the LocalDevVPN path, Locus retries the RemotePairing probe and DVT handshake for up to 10 seconds. On the OpenWrt keep-VPN path, Locus restores Cellular Data first, then retries after `stage=done`.
+4. **Smart revert.** The existing 4-input Shortcut stays compatible (`phase1`, `phase1_keep_vpn`, `restore_cellular`, `restore_vpn`). If this blink kept OpenWrt (`phase1_keep_vpn`, LocalDevVPN was not started), Locus runs `restore_cellular` as soon as `stage=blinked` returns, waits for the OpenWrt loopback path, then retries the developer tunnel. `restore_vpn` runs only when this session started LocalDevVPN (or LocalDevVPN is currently active) **and** a remote VPN was up. That branch is the only one that opens `localdevvpn://disable`. If nothing remote was up, Locus runs `restore_cellular` and **keeps LocalDevVPN**. The Shortcut finishes at `locus://connect?stage=done`.
+5. **Auto-heal.** The journal survives a force-kill and stores a process-launch identifier. On the next launch Locus reconciles immediately against live radios: clear the leftover session if Cellular or Wi‑Fi is already up, or restore Cellular Data if it is actually off. Foregrounding does not fire `healIfNeeded` twice, and Locus does not invent `stage=blinked` while the Shortcut is still running. If a Shortcut callback never arrives, a watchdog inspects live network state and recovers instead of leaving **Needs Heal**.
 
 ### Cellular Connect (iOS 27.1+)
 
 On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is connected lets `remotepairingd` / DVT come up without Wi‑Fi.
 
-Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut). It is one Shortcut that reads Shortcut Input:
+Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut). It is one Shortcut that reads Shortcut Input. **An already-imported Locus Cellular Connect Shortcut with these four inputs does not need to be edited or re-imported** — Locus 1.1.6 talks to that same Shortcut:
 
-- `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 2s → `locus://connect?stage=blinked`
-- `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up)
+- `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 8s → `locus://connect?stage=blinked`
+- `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up). Locus then immediately runs `restore_cellular` so Cellular Data is back on before the developer tunnel is retried.
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
-- `restore_vpn`: Cellular Data On → Wait 2s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`
+- `restore_vpn`: Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 3s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN.
 
-[`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing, tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
+The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 
 **Shortcut signing:** the files in this repo are **unsigned** binary plists. `shortcuts sign --mode anyone` needs an iCloud login, which this build environment does not have. iOS 15+ usually refuses unsigned `.shortcut` files. Sign them on a Mac that is signed into iCloud, then AirDrop the signed file:
 
@@ -105,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.5** (build **10**)
+Version: **1.1.6** (build **11**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -177,6 +177,16 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.6 (11)
+
+- OpenWrt / `phase1_keep_vpn`: after `stage=blinked`, Locus restores Cellular Data with `restore_cellular` **before** retrying the developer tunnel. It no longer probes `10.7.0.1` for 10 seconds while Cellular Data is still off.
+- After `stage=done`, Locus waits for the live loopback path and retries the developer tunnel before surfacing a socket error such as `device socket io failed`.
+- `restore_vpn` (which opens `localdevvpn://disable`) runs only when this session started LocalDevVPN or LocalDevVPN is currently active, and a remote VPN was up. Keeping OpenWrt no longer disables LocalDevVPN.
+- Force-kill / cold launch reconciles a leftover connect journal against live Cellular/Wi‑Fi immediately instead of blocking Connect for 25–90 seconds. Foreground heal runs once.
+- If the Shortcut never returns `blinked` or `done`, a watchdog inspects live network state and recovers. Returning to Locus no longer invents `blinked` while the Shortcut is still running.
+- Waiting for LocalDevVPN looks specifically for the on-device `10.7.x` tunnel, not a generic loopback path that OpenWrt can satisfy.
+- Existing **Locus Cellular Connect** Shortcuts with the four inputs `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn` keep working. No re-import is required.
 
 ### 1.1.5 (10)
 

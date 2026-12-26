@@ -54,7 +54,8 @@ final class ConnectionJournalTests: XCTestCase {
         XCTAssertEqual(snapshot.vpnKind, .vpnNoLoopback)
         XCTAssertEqual(snapshot.badge, "Cellular • VPN")
         XCTAssertTrue(snapshot.shouldRestorePreviousVPN)
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreCellular)
+        XCTAssertTrue(ConnectionJournal.remoteVPNWasUp(snapshot))
     }
 
     func testRemoteLoopbackRestoresVPN() {
@@ -65,8 +66,12 @@ final class ConnectionJournalTests: XCTestCase {
             loopbackReachable: true,
             restorePreviousVPN: true
         )
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: snapshot), .restoreVPN)
+        XCTAssertEqual(
+            ConnectionJournal.restoreAction(for: snapshot, afterCellularBlink: true),
+            .restoreCellular
+        )
         XCTAssertTrue(ConnectionJournal.shouldRestorePreviousVPN(snapshot))
+        XCTAssertTrue(ConnectionJournal.remoteVPNWasUp(snapshot))
     }
 
     func testNoInitialLoopbackRestoresCellularOnly() {
@@ -223,8 +228,16 @@ final class ConnectionJournalTests: XCTestCase {
             loopbackReachable: false,
             restorePreviousVPN: true
         )
-        XCTAssertEqual(ConnectionJournal.restoreAction(for: on, afterCellularBlink: true), .restoreVPN)
-        let failed = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: on)
+        // Keep-VPN never started LocalDevVPN, so restore Cellular Data only.
+        // `restore_vpn` would open localdevvpn://disable and strand LocalDevVPN.
+        XCTAssertEqual(ConnectionJournal.restoreAction(for: on, afterCellularBlink: true), .restoreCellular)
+        var failed = BootstrapSession(id: UUID(), startedAt: Date(), phase: .failed, initialSnapshot: on)
+        failed.launchedLocalDevVPN = false
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: failed, daemonConnected: false),
+            .restoreCellular
+        )
+        failed.launchedLocalDevVPN = true
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: failed, daemonConnected: false),
             .restoreVPN

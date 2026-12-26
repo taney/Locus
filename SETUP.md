@@ -59,7 +59,7 @@ shortcuts sign --mode anyone \
   --output Locus-Cellular-Connect.shortcut
 ```
 
-Import **Locus Cellular Connect**. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. Re-import after updating Locus so OpenWrt can stay connected during the cellular blink. On import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
+Import **Locus Cellular Connect**. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. If that Shortcut is already imported with those four inputs, leave it in place — Locus 1.1.6 does not require a re-import. On a fresh import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
 
 If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 
