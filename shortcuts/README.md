@@ -14,7 +14,7 @@ Locus passes Shortcut Input:
 | `restore_vpn` | Cellular Data On → Set On Demand Off and Disconnect **LocalDevVPN** → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Set On Demand **On** for the WireGuard profile → `locus://connect?stage=done`. Do not use **Connect** for `td-home`: after LocalDevVPN takes the slot, iOS disables that configuration and Connect fails with `NEVPNErrorDomain` error 2. Set On Demand On brings `td-home` back. Locus sends this only after it started LocalDevVPN. |
 | any other input | Cellular Data On → `locus://connect?stage=done`. Does **not** open LocalDevVPN. |
 
-Locus 1.1.6 keeps these four inputs. If **Locus Cellular Connect** is already imported, you do not need to edit or re-import it.
+Locus 1.1.7 keeps these four inputs. If **Locus Cellular Connect** is already imported from the build 16 file, you do not need to re-import it. Re-import only if Shortcuts still shows the dashed name **Locus-Cellular-Connect**.
 
 ## After importing
 

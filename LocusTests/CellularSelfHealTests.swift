@@ -67,6 +67,10 @@ final class CellularSelfHealTests: XCTestCase {
         XCTAssertFalse(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
             .restoreVPN
         )
 
@@ -75,6 +79,10 @@ final class CellularSelfHealTests: XCTestCase {
         session.initialSnapshot = snapshot(cellular: false, vpn: .none)
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
             .restoreVPN
         )
     }
@@ -88,9 +96,24 @@ final class CellularSelfHealTests: XCTestCase {
         XCTAssertTrue(session.initialSnapshot.shouldRestorePreviousVPN)
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
             .restoreVPN
         )
         XCTAssertFalse(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
+    }
+
+    func testSearchAndMapDoNotStartConnectWhenDaemonIsAsleep() {
+        XCTAssertFalse(
+            TeleportHandshakePolicy.shouldTeleportAfterConnectReturns(
+                daemonReady: false,
+                shortcutInFlight: false,
+                simulationActive: false
+            )
+        )
+        XCTAssertFalse(TeleportHandshakePolicy.shouldAttemptTeleport(daemonReady: false))
     }
 
     func testRestoreVPNWhenLocalDevVPNIsCurrentlyActiveEvenIfFlagMissing() {
@@ -102,7 +125,7 @@ final class CellularSelfHealTests: XCTestCase {
                 daemonConnected: false,
                 localDevVPNActive: true
             ),
-            .restoreVPN
+            .restoreCellular
         )
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(
@@ -511,12 +534,20 @@ final class CellularSelfHealTests: XCTestCase {
         )
     }
 
-    func testPhase1RestoresVPNAfterDaemonEvenIfSpoofingAlreadyStarted() {
+    func testPhase1KeepsLocalDevVPNUntilStopWhenDaemonConnects() {
         var session = openWrtSession(launchedLocalDevVPN: true)
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(
                 for: session,
                 daemonConnected: true,
+                preserveLocalDevVPNForSpoof: true
+            ),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: false,
                 preserveLocalDevVPNForSpoof: true
             ),
             .restoreVPN

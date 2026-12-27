@@ -160,19 +160,14 @@ enum ConnectionJournal {
         localDevVPNActive: Bool = false,
         preserveLocalDevVPNForSpoof: Bool = false
     ) -> RestoreAction {
-        _ = daemonConnected
+        _ = localDevVPNActive
         _ = preserveLocalDevVPNForSpoof
-        // `phase1`, and a manual Shortcuts run with empty input, always take the
-        // Otherwise path: disconnect `td-home`, turn Cellular Data off, and enable
-        // LocalDevVPN. The `stage=blinked` snapshot is captured after that, so it
-        // often no longer shows the remote VPN. Still run `restore_vpn`.
-        // `phase1_keep_vpn` leaves `launchedLocalDevVPN` false and only restores
-        // Cellular Data.
+        // LocalDevVPN has to stay up while the developer tunnel is in use.
+        // Restoring `td-home` immediately drops that tunnel and starts the
+        // handoff over. Put WireGuard back only after a failed attempt, or later
+        // when the user taps Stop.
         if session.launchedLocalDevVPN == true {
-            return .restoreVPN
-        }
-        if session.launchedLocalDevVPN == nil, localDevVPNActive, remoteVPNWasUp(session.initialSnapshot) {
-            return .restoreVPN
+            return daemonConnected ? .restoreCellular : .restoreVPN
         }
         return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
     }

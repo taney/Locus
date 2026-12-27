@@ -99,7 +99,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.6** (build **15**)
+Version: **1.1.7** (build **17**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -171,6 +171,13 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.7 (17)
+
+- Connect is the only action that starts the cellular Shortcut. Search, map movement, launch, and foreground return do not open Shortcuts or LocalDevVPN.
+- After LocalDevVPN wakes the developer tunnel, Locus leaves LocalDevVPN connected so the location can be set. `td-home` is restored on Stop, or once if the attempt fails.
+- A failed attempt restores Cellular Data and the previous VPN, then stops. Locus does not wait through another daemon retry or relaunch the Shortcut.
+- The build 16 Shortcut files are unchanged. Re-import only if Shortcuts still has the older dashed name **Locus-Cellular-Connect**.
 
 ### 1.1.6 (16)
 
