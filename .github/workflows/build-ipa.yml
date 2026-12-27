@@ -42,6 +42,10 @@ jobs:
             exit 1
           fi
           for src in "${files[@]}"; do
+            if python3 -c 'import sys; from pathlib import Path; raise SystemExit(0 if Path(sys.argv[1]).read_bytes().startswith(b"AEA1") else 1)' "$src"; then
+              echo "Already AEA1-signed: $src"
+              continue
+            fi
             echo "Signing $src"
             python3 -c 'import sys; from pathlib import Path; data=Path(sys.argv[1]).read_bytes()[:8]; print("unsigned magic", data)' "$src"
             signed="${src}.signed"
