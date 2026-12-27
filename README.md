@@ -76,16 +76,16 @@ The map screen has a single **Connect** button. The status pill shows a live bad
 
 On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is connected lets `remotepairingd` / DVT come up without Wi‑Fi.
 
-Import the signed [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut) from the build 15 IPA. It is one Shortcut that reads Shortcut Input. The four inputs stay the same, but build 15 `restore_vpn` also turns LocalDevVPN Connect On Demand off, so re-import this signed copy:
+Import the signed [`shortcuts/Locus Cellular Connect.shortcut`](shortcuts/Locus%20Cellular%20Connect.shortcut) from the build 16 IPA. The filename uses spaces so Shortcuts imports it as **Locus Cellular Connect**, which is the name Locus runs. It is one Shortcut that reads Shortcut Input. The four inputs stay the same, but build 15 `restore_vpn` also turns LocalDevVPN Connect On Demand off, so re-import this signed copy:
 
 - `phase1` or empty: Set On Demand Off and Disconnect `td-home` → Cellular Data Off → `localdevvpn://enable` → Wait 8s → `locus://connect?stage=blinked`
 - `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up). Locus then immediately runs `restore_cellular` so Cellular Data is back on before the developer tunnel is retried.
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
 - `restore_vpn`: Cellular Data On → Set On Demand Off and Disconnect LocalDevVPN → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Set On Demand On for `td-home` → `locus://connect?stage=done`. Do not Connect `td-home` here: iOS disables that configuration while LocalDevVPN holds the slot, and Connect fails with `NEVPNErrorDomain` error 2.
 
-The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, choose `td-home` on the `phase1` On Demand Off / Disconnect lines, **LocalDevVPN** on the `restore_vpn` On Demand Off / Disconnect lines, and `td-home` on the final Set On Demand On line. Turn **OFF Connect On Demand** on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as `restore_vpn` disconnects it, and `td-home` cannot take the slot. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
+The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus OpenWrt Handoff.shortcut`](shortcuts/Locus%20OpenWrt%20Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, choose `td-home` on the `phase1` On Demand Off / Disconnect lines, **LocalDevVPN** on the `restore_vpn` On Demand Off / Disconnect lines, and `td-home` on the final Set On Demand On line. Turn **OFF Connect On Demand** on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as `restore_vpn` disconnects it, and `td-home` cannot take the slot. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 
-**Shortcut signing:** the files committed in [`shortcuts/`](shortcuts/) are already Apple Encrypted Archives (`AEA1`). The IPA workflow leaves those signed files alone, signs any remaining unsigned `.shortcut` with `shortcuts sign --mode anyone`, and fails if a packaged file is not `AEA1`. GitHub-hosted runners are not signed into iCloud, so `shortcuts sign` cannot create a new signature there. iOS refuses unsigned shortcut files. Import the signed Shortcut from the repo or from the build 15 IPA.
+**Shortcut signing:** the files committed in [`shortcuts/`](shortcuts/) are already Apple Encrypted Archives (`AEA1`). The IPA workflow leaves those signed files alone, signs any remaining unsigned `.shortcut` with `shortcuts sign --mode anyone`, and fails if a packaged file is not `AEA1`. GitHub-hosted runners are not signed into iCloud, so `shortcuts sign` cannot create a new signature there. iOS refuses unsigned shortcut files. Import the signed Shortcut from the repo or from the build 16 IPA.
 
 See [`shortcuts/README.md`](shortcuts/README.md).
 
@@ -171,6 +171,12 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.6 (16)
+
+- Bundled Shortcuts are named `Locus Cellular Connect.shortcut` and `Locus OpenWrt Handoff.shortcut`, so an import from Cellular Setup matches the name Locus runs.
+- A manual Shortcuts launch that returns `locus://connect?stage=blinked` now runs `restore_vpn` after the developer tunnel comes up. `phase1` does the same. `phase1_keep_vpn` still runs `restore_cellular`.
+- **Switching networks…** hides as soon as Cellular Data or Wi-Fi is reachable, even if `stage=done` is late.
 
 ### 1.1.6 (15)
 

@@ -60,9 +60,16 @@ final class SmartConnectController: ObservableObject {
         restorePreviousVPN = NetworkStateInspector.restorePreviousVPNEnabled()
         activeSession = ConnectionJournal.load()
         journalPhase = activeSession?.phase ?? .idle
-        pathCancellable = pathObserver.$path.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
+        pathCancellable = pathObserver.$path
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if let vpn = self.boundVPN {
+                    Task { await self.refreshLoopback(vpn: vpn) }
+                } else {
+                    self.objectWillChange.send()
+                }
+            }
     }
 
     var path: NetworkPathKind { pathObserver.path }
@@ -73,7 +80,8 @@ final class SmartConnectController: ObservableObject {
     var cellularHandoffInProgress: Bool {
         CellularConnectRetryPolicy.handoffOverlayVisible(
             phase: journalPhase,
-            cellularOff: ConnectionJournal.cellularIsOff(snapshot)
+            cellularOff: ConnectionJournal.cellularIsOff(snapshot),
+            networkUp: ConnectionJournal.networkIsUp(snapshot)
         )
     }
 
@@ -406,12 +414,9 @@ final class SmartConnectController: ObservableObject {
                 journalPhase = stored.phase
             }
             if stored == nil {
-                // Shortcut was started by hand, so no journal exists. Record this
-                // blink so Cellular Data (and the previous VPN) still get restored.
-                var synthesized = ConnectionJournal.makeSession(from: snapshot, launchID: launchID)
-                synthesized.phase = .connectingDaemon
-                // A manual run has empty Shortcut Input, which takes the phase1 path.
-                synthesized.launchedLocalDevVPN = true
+                // Shortcut was started by hand, so no journal exists. Empty input
+                // takes the phase1 path, which drops td-home and enables LocalDevVPN.
+                let synthesized = ConnectionJournal.manualBlinkSession(from: snapshot, launchID: launchID)
                 ConnectionJournal.save(synthesized)
                 stored = synthesized
                 activeSession = synthesized
@@ -577,7 +582,11 @@ final class SmartConnectController: ObservableObject {
     private func runRestore(for session: BootstrapSession, daemonConnected: Bool = true) async {
         let preserveLocalDevVPN = (session.launchedLocalDevVPN == true || LocalDevVPN.isConnected)
             && (boundSession?.pin != nil || boundSession?.simulated != nil || boundSession?.status == .active)
-        if preserveLocalDevVPN, ConnectionJournal.remoteVPNWasUp(session.initialSnapshot) {
+        // phase1 / manual blink restores td-home now. Keep the Stop restore only
+        // when this pass is intentionally leaving LocalDevVPN up.
+        if preserveLocalDevVPN,
+           session.launchedLocalDevVPN != true,
+           ConnectionJournal.remoteVPNWasUp(session.initialSnapshot) {
             setPendingRemoteVPNRestore(true)
         }
         let action = ConnectionJournal.restoreActionAfterBlink(

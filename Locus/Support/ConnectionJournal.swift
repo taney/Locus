@@ -161,14 +161,35 @@ enum ConnectionJournal {
         preserveLocalDevVPNForSpoof: Bool = false
     ) -> RestoreAction {
         _ = daemonConnected
-        if preserveLocalDevVPNForSpoof {
-            return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
+        _ = preserveLocalDevVPNForSpoof
+        // `phase1`, and a manual Shortcuts run with empty input, always take the
+        // Otherwise path: disconnect `td-home`, turn Cellular Data off, and enable
+        // LocalDevVPN. The `stage=blinked` snapshot is captured after that, so it
+        // often no longer shows the remote VPN. Still run `restore_vpn`.
+        // `phase1_keep_vpn` leaves `launchedLocalDevVPN` false and only restores
+        // Cellular Data.
+        if session.launchedLocalDevVPN == true {
+            return .restoreVPN
         }
-        let localDevVPNUsed = session.launchedLocalDevVPN == true || localDevVPNActive
-        if localDevVPNUsed, remoteVPNWasUp(session.initialSnapshot) {
+        if session.launchedLocalDevVPN == nil, localDevVPNActive, remoteVPNWasUp(session.initialSnapshot) {
             return .restoreVPN
         }
         return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
+    }
+
+    /// A Shortcuts / widget launch has no journal. Empty Shortcut Input takes the
+    /// `phase1` path, so the follow-up restore must be `restore_vpn`.
+    static func manualBlinkSession(
+        from live: NetworkSnapshot,
+        now: Date = Date(),
+        launchID: UUID = ProcessLaunch.currentID
+    ) -> BootstrapSession {
+        var synthesized = makeSession(from: live, now: now, launchID: launchID)
+        synthesized.phase = .connectingDaemon
+        synthesized.launchedLocalDevVPN = true
+        synthesized.restoreNetworkBeforeDaemonRetry = false
+        synthesized.initialSnapshot.shouldRestorePreviousVPN = true
+        return synthesized
     }
 
     static func isUnfinished(_ session: BootstrapSession) -> Bool {
@@ -307,7 +328,6 @@ enum ConnectionJournal {
         }
         guard networkIsUp(live) else { return .none }
         if session.restoreShortcutInput == RestoreAction.restoreVPN.rawValue,
-           remoteVPNWasUp(session.initialSnapshot),
            live.vpnKind != .remoteLoopback,
            live.vpnKind != .vpnNoLoopback,
            retries < 1 {
@@ -368,13 +388,19 @@ enum CellularConnectRetryPolicy {
 
     static func handoffOverlayVisible(
         phase: BootstrapPhase,
-        cellularOff: Bool
+        cellularOff: Bool,
+        networkUp: Bool
     ) -> Bool {
+        // The placeholder exists only while the phone has no usable network.
+        // As soon as Cellular Data or Wi-Fi is reachable, or the journal is
+        // idle/failed, the map must come back even if `stage=done` is late.
+        if networkUp || !cellularOff {
+            return false
+        }
         switch phase {
         case .awaitingBlink, .connectingDaemon, .awaitingRestore:
             return true
         case .failed, .idle:
-            _ = cellularOff
             return false
         }
     }

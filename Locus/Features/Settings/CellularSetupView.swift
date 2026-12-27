@@ -23,7 +23,7 @@ struct CellularSetupView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
-                        shareButton("Locus Cellular Connect", file: "Locus-Cellular-Connect.shortcut")
+                        shareButton("Locus Cellular Connect", file: "Locus Cellular Connect.shortcut")
                     }
 
                     VStack(alignment: .leading, spacing: 14) {

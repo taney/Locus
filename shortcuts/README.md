@@ -1,6 +1,6 @@
 # Locus Shortcuts
 
-`Locus-Cellular-Connect.shortcut` is the unified event-driven Shortcut. `Locus-OpenWrt-Handoff.shortcut` contains the same workflow so older links still import.
+`Locus Cellular Connect.shortcut` is the unified event-driven Shortcut. `Locus OpenWrt Handoff.shortcut` contains the same workflow so older links still import. The filenames use spaces so iOS imports them as **Locus Cellular Connect** and **Locus OpenWrt Handoff**, which is the name Locus runs.
 
 These files are the crash-free iOS 27 version. They do not include a placeholder VPN object or an import question, which made Shortcuts crash on **Add Shortcut** and when opening the shortcut for editing.
 
@@ -33,7 +33,7 @@ iOS 15+ refuses unsigned shortcut files. Import the signed copy from this folder
 
 ```bash
 shortcuts sign --mode anyone \
-  --input shortcuts/Locus-Cellular-Connect.shortcut \
+  --input "shortcuts/Locus Cellular Connect.shortcut" \
   --output "Locus Cellular Connect.shortcut"
 ```
 

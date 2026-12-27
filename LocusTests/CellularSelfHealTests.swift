@@ -61,7 +61,7 @@ final class CellularSelfHealTests: XCTestCase {
         )
     }
 
-    func testLocalDevVPNHandoffRestoresVPNOnlyWhenRemoteVPNWasUp() {
+    func testLocalDevVPNHandoffRestoresVPNEvenIfCallbackSnapshotLostRemoteVPN() {
         var session = openWrtSession(launchedLocalDevVPN: true)
         session.restoreNetworkBeforeDaemonRetry = false
         XCTAssertFalse(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
@@ -70,11 +70,27 @@ final class CellularSelfHealTests: XCTestCase {
             .restoreVPN
         )
 
-        session.initialSnapshot = snapshot(cellular: true, vpn: .none)
+        // Manual Shortcuts launch: stage=blinked arrives after td-home is already
+        // disconnected and Cellular Data is already off.
+        session.initialSnapshot = snapshot(cellular: false, vpn: .none)
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
-            .restoreCellular
+            .restoreVPN
         )
+    }
+
+    func testManualBlinkSessionRequestsRestoreVPN() {
+        let live = snapshot(cellular: false, vpn: .localLoopback, utun: "10.7.0.2", loopback: true)
+        let session = ConnectionJournal.manualBlinkSession(from: live)
+        XCTAssertEqual(session.phase, .connectingDaemon)
+        XCTAssertEqual(session.launchedLocalDevVPN, true)
+        XCTAssertEqual(session.restoreNetworkBeforeDaemonRetry, false)
+        XCTAssertTrue(session.initialSnapshot.shouldRestorePreviousVPN)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: true),
+            .restoreVPN
+        )
+        XCTAssertFalse(ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(session))
     }
 
     func testRestoreVPNWhenLocalDevVPNIsCurrentlyActiveEvenIfFlagMissing() {
@@ -307,7 +323,7 @@ final class CellularSelfHealTests: XCTestCase {
 
     func testBundledRestoreVPNTurnsOffLocalDevVPNOnDemand() throws {
         let bundle = Bundle(for: SmartConnectController.self)
-        for name in ["Locus-Cellular-Connect", "Locus-OpenWrt-Handoff"] {
+        for name in ["Locus Cellular Connect", "Locus OpenWrt Handoff"] {
             let url = try XCTUnwrap(bundle.url(forResource: name, withExtension: "shortcut"))
             let data = try Data(contentsOf: url)
             XCTAssertTrue(data.starts(with: Data("AEA1".utf8)), "\(name) must be an AEA1 signed shortcut")
@@ -362,13 +378,66 @@ final class CellularSelfHealTests: XCTestCase {
             )
         )
         XCTAssertFalse(
-            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .failed, cellularOff: false)
+            CellularConnectRetryPolicy.handoffOverlayVisible(
+                phase: .failed,
+                cellularOff: false,
+                networkUp: true
+            )
         )
         XCTAssertFalse(
-            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .idle, cellularOff: false)
+            CellularConnectRetryPolicy.handoffOverlayVisible(
+                phase: .idle,
+                cellularOff: false,
+                networkUp: true
+            )
         )
         XCTAssertTrue(
-            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .awaitingRestore, cellularOff: true)
+            CellularConnectRetryPolicy.handoffOverlayVisible(
+                phase: .awaitingRestore,
+                cellularOff: true,
+                networkUp: false
+            )
+        )
+        XCTAssertFalse(
+            CellularConnectRetryPolicy.handoffOverlayVisible(
+                phase: .awaitingRestore,
+                cellularOff: false,
+                networkUp: true
+            )
+        )
+        XCTAssertFalse(
+            CellularConnectRetryPolicy.handoffOverlayVisible(
+                phase: .connectingDaemon,
+                cellularOff: false,
+                networkUp: true
+            )
+        )
+    }
+
+    func testBundledShortcutFilenamesMatchTheNameLocusInvokes() throws {
+        XCTAssertEqual(CellularConnectMachine.defaultShortcutName, "Locus Cellular Connect")
+        let bundle = Bundle(for: SmartConnectController.self)
+        for name in ["Locus Cellular Connect", "Locus OpenWrt Handoff"] {
+            let url = try XCTUnwrap(bundle.url(forResource: name, withExtension: "shortcut"), name)
+            XCTAssertEqual(url.deletingPathExtension().lastPathComponent, name)
+            XCTAssertFalse(url.lastPathComponent.contains("-"), name)
+            let data = try Data(contentsOf: url)
+            XCTAssertTrue(data.starts(with: Data("AEA1".utf8)), name)
+        }
+        XCTAssertNil(bundle.url(forResource: "Locus-Cellular-Connect", withExtension: "shortcut"))
+        XCTAssertNil(bundle.url(forResource: "Locus-OpenWrt-Handoff", withExtension: "shortcut"))
+        let runURL = try XCTUnwrap(
+            CellularConnectMachine.shortcutRunURL(
+                name: CellularConnectMachine.defaultShortcutName,
+                input: RestoreAction.restoreVPN.rawValue
+            )
+        )
+        XCTAssertEqual(
+            URLComponents(url: runURL, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first(where: { $0.name == "name" })?
+                .value,
+            "Locus Cellular Connect"
         )
     }
 
@@ -442,7 +511,7 @@ final class CellularSelfHealTests: XCTestCase {
         )
     }
 
-    func testSpoofingKeepsLocalDevVPNInsteadOfRestoreVPN() {
+    func testPhase1RestoresVPNAfterDaemonEvenIfSpoofingAlreadyStarted() {
         var session = openWrtSession(launchedLocalDevVPN: true)
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(
@@ -450,15 +519,17 @@ final class CellularSelfHealTests: XCTestCase {
                 daemonConnected: true,
                 preserveLocalDevVPNForSpoof: true
             ),
-            .restoreCellular
+            .restoreVPN
         )
+        session.launchedLocalDevVPN = false
+        session.restoreNetworkBeforeDaemonRetry = true
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(
                 for: session,
                 daemonConnected: true,
                 preserveLocalDevVPNForSpoof: false
             ),
-            .restoreVPN
+            .restoreCellular
         )
     }
 
@@ -629,6 +700,30 @@ final class CellularSelfHealTests: XCTestCase {
                 live: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
             ),
             .finishLocally
+        )
+    }
+
+    func testManualBlinkForegroundRetriesRestoreVPNWhenWireGuardIsStillDown() {
+        var session = ConnectionJournal.manualBlinkSession(
+            from: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
+        )
+        session.phase = .awaitingRestore
+        session.awaitingCallbackSince = Date().addingTimeInterval(-16)
+        session.restoreShortcutInput = RestoreAction.restoreVPN.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
+            ),
+            .restoreNetwork
+        )
+        XCTAssertEqual(
+            BootstrapStageMachine.reduce(phase: .awaitingRestore, event: .stageDone),
+            .idle
+        )
+        XCTAssertNotEqual(
+            BootstrapStageMachine.reduce(phase: .idle, event: .stageDone),
+            .awaitingBlink
         )
     }
 
