@@ -567,7 +567,7 @@ final class SmartConnectController: ObservableObject {
             ) {
                 return true
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
         return false
     }
@@ -579,7 +579,6 @@ final class SmartConnectController: ObservableObject {
     ) async -> Bool {
         statusMessage = "Connecting developer tunnel…"
         let deadline = Date().addingTimeInterval(12)
-        var delay: UInt64 = 300_000_000
         while Date() < deadline {
             await refreshLoopback(vpn: vpn)
             if loopbackReady {
@@ -588,8 +587,7 @@ final class SmartConnectController: ObservableObject {
                     return true
                 }
             }
-            try? await Task.sleep(nanoseconds: delay)
-            delay = min(delay + 200_000_000, 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
         if loopbackReady {
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
@@ -697,7 +695,7 @@ final class SmartConnectController: ObservableObject {
         for _ in 0..<12 {
             await refreshLoopback(vpn: vpn)
             if loopbackReady { break }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
 
         if loopbackReady {
@@ -840,7 +838,7 @@ final class SmartConnectController: ObservableObject {
         while Date() < deadline {
             await refreshLoopback(vpn: vpn)
             if loopbackReady { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
         }
     }
 

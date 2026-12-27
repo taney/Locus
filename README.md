@@ -99,7 +99,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.8** (build **18**)
+Version: **1.1.9** (build **19**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -171,6 +171,12 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.9 (19)
+
+- Connect still waits until LocalDevVPN and the developer tunnel are actually ready, then sets the location before restoring `td-home`.
+- The ready-poll now checks every 0.15s instead of backing off up to 1s, and an unanswered loopback probe gives up after 0.4s instead of 1.0s. Fallback timeouts are unchanged.
+- The Shortcut waits are unchanged, so the installed Shortcut does not need to be re-imported.
 
 ### 1.1.8 (18)
 
