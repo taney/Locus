@@ -484,4 +484,92 @@ final class CellularSelfHealTests: XCTestCase {
             )
         )
     }
+
+    func testForegroundRestoreWaitsDuringGracePeriod() {
+        var session = openWrtSession(launchedLocalDevVPN: true, phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-4)
+        session.restoreShortcutInput = RestoreAction.restoreVPN.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .none
+        )
+    }
+
+    func testForegroundRestoreRerunsRestoreWhenCellularStaysOff() {
+        var session = openWrtSession(launchedLocalDevVPN: true, phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-16)
+        session.restoreShortcutInput = RestoreAction.restoreCellular.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .restoreNetwork
+        )
+        session.restoreRetryCount = 2
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .none
+        )
+    }
+
+    func testForegroundRestoreRetriesVPNWhenPreviousWireGuardNeverCameBack() {
+        var session = openWrtSession(launchedLocalDevVPN: true, phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-16)
+        session.restoreShortcutInput = RestoreAction.restoreVPN.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
+            ),
+            .restoreNetwork
+        )
+        session.restoreRetryCount = 1
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
+            ),
+            .finishLocally
+        )
+    }
+
+    func testForegroundRestoreFinishesLocallyWhenNetworkAndVPNAreBack() {
+        var session = openWrtSession(launchedLocalDevVPN: true, phase: .awaitingRestore)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-16)
+        session.restoreShortcutInput = RestoreAction.restoreVPN.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .remoteLoopback, loopback: true)
+            ),
+            .finishLocally
+        )
+        session.restoreShortcutInput = RestoreAction.restoreCellular.rawValue
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(cellular: true, vpn: .localLoopback, loopback: true)
+            ),
+            .finishLocally
+        )
+    }
+
+    func testForegroundRestoreIgnoresOtherPhases() {
+        var session = openWrtSession(phase: .awaitingBlink)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-30)
+        XCTAssertEqual(
+            ConnectionJournal.foregroundRestoreAction(
+                session: session,
+                live: snapshot(wifi: false, cellular: false)
+            ),
+            .none
+        )
+    }
 }

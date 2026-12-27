@@ -23,6 +23,10 @@ struct BootstrapSession: Codable, Equatable, Sendable {
     var awaitingCallbackSince: Date? = nil
     /// After `restore_cellular` / `restore_vpn`, retry the developer tunnel on `stage=done`.
     var pendingDaemonRetryAfterRestore: Bool? = nil
+    /// Shortcut input (`restore_cellular` / `restore_vpn`) Locus launched for this restore.
+    var restoreShortcutInput: String? = nil
+    /// How many times Locus re-ran the restore Shortcut because `stage=done` never arrived.
+    var restoreRetryCount: Int? = nil
 }
 
 enum RestoreAction: String, Equatable, Sendable {
@@ -66,8 +70,12 @@ enum ConnectionJournal {
     static let staleTimeout: TimeInterval = 90
     /// `phase1` waits 8s for LocalDevVPN; keep a little slack for Shortcuts hops.
     static let blinkCallbackTimeout: TimeInterval = 18
-    /// `restore_vpn` waits 3s after disabling LocalDevVPN, then reconnects WireGuard.
-    static let restoreCallbackTimeout: TimeInterval = 18
+    /// `restore_vpn` waits 6s after disabling LocalDevVPN, then reconnects WireGuard.
+    /// Older imported Shortcuts still wait 3s, so the timeout covers both.
+    static let restoreCallbackTimeout: TimeInterval = 22
+    /// Foreground return during `awaitingRestore` waits this long before deciding the
+    /// restore Shortcut stopped (for example `NEVPNErrorDomain error 2`).
+    static let restoreForegroundGrace: TimeInterval = 14
 
     static func load(defaults: UserDefaults = .standard) -> BootstrapSession? {
         guard let data = defaults.data(forKey: defaultsKey) else { return nil }
@@ -279,6 +287,33 @@ enum ConnectionJournal {
         case .idle:
             return .none
         }
+    }
+
+    /// Returning to Locus while a restore Shortcut should still be running must not
+    /// be mistaken for a failed restore. Once the grace period passes without
+    /// `stage=done`, either re-run the restore (Cellular still off, or the previous
+    /// WireGuard profile never came back) or finish from the live network.
+    static func foregroundRestoreAction(
+        session: BootstrapSession,
+        live: NetworkSnapshot,
+        now: Date = Date()
+    ) -> CallbackWatchdogAction {
+        guard session.phase == .awaitingRestore else { return .none }
+        let started = session.awaitingCallbackSince ?? session.startedAt
+        guard now.timeIntervalSince(started) >= restoreForegroundGrace else { return .none }
+        let retries = session.restoreRetryCount ?? 0
+        if cellularIsOff(live) {
+            return retries < 2 ? .restoreNetwork : .none
+        }
+        guard networkIsUp(live) else { return .none }
+        if session.restoreShortcutInput == RestoreAction.restoreVPN.rawValue,
+           remoteVPNWasUp(session.initialSnapshot),
+           live.vpnKind != .remoteLoopback,
+           live.vpnKind != .vpnNoLoopback,
+           retries < 1 {
+            return .restoreNetwork
+        }
+        return .finishLocally
     }
 
     /// LocalDevVPN wait must ignore a generic loopback path that OpenWrt can satisfy.

@@ -81,7 +81,7 @@ Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Co
 - `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 8s → `locus://connect?stage=blinked`
 - `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up). Locus then immediately runs `restore_cellular` so Cellular Data is back on before the developer tunnel is retried.
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
-- `restore_vpn`: Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 3s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN.
+- `restore_vpn`: Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN.
 
 The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 

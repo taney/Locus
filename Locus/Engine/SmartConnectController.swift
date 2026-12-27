@@ -40,6 +40,9 @@ final class SmartConnectController: ObservableObject {
     /// Set when the daemon retry failed, so `stage=done` can keep Needs Heal after Cellular Data is restored.
     private var tunnelFailedBeforeRestore = false
     private var shortcutLaunchedAt: Date?
+    /// Set when Stop relaunches `restore_vpn` to put `td-home` back. That path has no journal.
+    private var stopRestoreLaunchedAt: Date?
+    private var stopRestoreRetried = false
     private var watchdogTask: Task<Void, Never>?
     private let launchID = ProcessLaunch.rotate()
     private weak var boundVPN: LoopbackVPNController?
@@ -60,6 +63,20 @@ final class SmartConnectController: ObservableObject {
     }
 
     var path: NetworkPathKind { pathObserver.path }
+
+    /// True from the moment Locus launches the blink Shortcut until `stage=done`
+    /// (or the watchdog / self-heal) finishes the restore. While this is set,
+    /// Cellular Data may be off, so the map must not fetch tiles or search.
+    var cellularHandoffInProgress: Bool {
+        switch journalPhase {
+        case .awaitingBlink, .connectingDaemon, .awaitingRestore:
+            return true
+        case .failed:
+            return ConnectionJournal.cellularIsOff(snapshot)
+        case .idle:
+            return false
+        }
+    }
 
     var statusLabel: String {
         TeleportHandshakePolicy.statusLabel(
@@ -328,8 +345,10 @@ final class SmartConnectController: ObservableObject {
             // Returning from the restore Shortcut (restore_cellular / restore_vpn)
             // must not be treated as another blink, which would turn Cellular Data off again.
             if let stored = ConnectionJournal.load(), stored.phase == .awaitingRestore {
+                await recoverInterruptedRestoreIfNeeded(stored, session: session, pairing: pairing, vpn: vpn)
                 return
             }
+            await retryStopVPNRestoreIfNeeded(vpn: vpn)
             guard ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
                 machineArmed: machine.isArmed,
                 session: ConnectionJournal.load() ?? activeSession,
@@ -557,10 +576,13 @@ final class SmartConnectController: ObservableObject {
         stored.phase = .awaitingRestore
         stored.awaitingCallbackSince = Date()
         stored.launchID = stored.launchID ?? launchID
+        stored.restoreRetryCount = 0
         ConnectionJournal.save(stored)
         journalPhase = .awaitingRestore
         activeSession = stored
         armRestoreWatchdog()
+        stored.restoreShortcutInput = action == .none ? nil : action.rawValue
+        ConnectionJournal.save(stored)
         switch action {
         case .restoreVPN:
             launchShortcut(input: RestoreAction.restoreVPN.rawValue)
@@ -827,8 +849,68 @@ final class SmartConnectController: ObservableObject {
     func restoreRemoteVPNAfterStop() {
         guard pendingRemoteVPNRestore else { return }
         pendingRemoteVPNRestore = false
+        stopRestoreLaunchedAt = Date()
+        stopRestoreRetried = false
         launchShortcut(input: RestoreAction.restoreVPN.rawValue)
         statusMessage = "Restoring previous VPN…"
+    }
+
+    /// The restore Shortcut stopped before `locus://connect?stage=done`, for example
+    /// because `Connect to VPN` failed with `NEVPNErrorDomain error 2` while
+    /// LocalDevVPN was still releasing the VPN slot. When Locus is foreground again,
+    /// re-run the restore if Cellular Data is still off or the previous WireGuard
+    /// profile never came back; otherwise finish from the live network so the user
+    /// is not left waiting. Works with the already-imported Shortcut.
+    private func recoverInterruptedRestoreIfNeeded(
+        _ stored: BootstrapSession,
+        session: SpoofSession,
+        pairing: PairingStore,
+        vpn: LoopbackVPNController
+    ) async {
+        guard !handshakeInFlight, !healInFlight else { return }
+        await refreshLoopback(vpn: vpn)
+        guard let current = ConnectionJournal.load(), current.phase == .awaitingRestore, current.id == stored.id else { return }
+        switch ConnectionJournal.foregroundRestoreAction(session: current, live: snapshot) {
+        case .none:
+            return
+        case .restoreNetwork:
+            var retry = current
+            retry.restoreRetryCount = (current.restoreRetryCount ?? 0) + 1
+            retry.awaitingCallbackSince = Date()
+            ConnectionJournal.save(retry)
+            let input = current.restoreShortcutInput
+                ?? (ConnectionJournal.cellularIsOff(snapshot) ? RestoreAction.restoreCellular.rawValue : RestoreAction.restoreVPN.rawValue)
+            statusMessage = input == RestoreAction.restoreVPN.rawValue
+                ? "Previous VPN did not reconnect. Retrying restore…"
+                : "Cellular Data is still off. Restoring network…"
+            launchShortcut(input: input)
+            armRestoreWatchdog()
+        case .finishLocally, .treatAsBlinked, .retryDaemon:
+            statusMessage = "Restore Shortcut did not report back. Finishing from the live network…"
+            handshakeInFlight = true
+            await handleRestoreDone(session: session, pairing: pairing, vpn: vpn)
+            handshakeInFlight = false
+        }
+    }
+
+    /// After Stop, `restore_vpn` can fail the same way. Retry it once if `td-home`
+    /// is still down when Locus comes back to the foreground.
+    private func retryStopVPNRestoreIfNeeded(vpn: LoopbackVPNController) async {
+        guard let launched = stopRestoreLaunchedAt else { return }
+        await refreshLoopback(vpn: vpn)
+        if snapshot.vpnKind == .remoteLoopback || snapshot.vpnKind == .vpnNoLoopback {
+            stopRestoreLaunchedAt = nil
+            return
+        }
+        guard Date().timeIntervalSince(launched) >= ConnectionJournal.restoreForegroundGrace else { return }
+        guard !stopRestoreRetried, !ConnectionJournal.cellularIsOff(snapshot) || snapshot.hadWiFi else {
+            if stopRestoreRetried { stopRestoreLaunchedAt = nil }
+            return
+        }
+        stopRestoreRetried = true
+        stopRestoreLaunchedAt = Date()
+        statusMessage = "Previous VPN did not reconnect. Retrying restore…"
+        launchShortcut(input: RestoreAction.restoreVPN.rawValue)
     }
 
     @discardableResult
