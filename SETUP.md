@@ -49,9 +49,24 @@ Locus then:
 
 Advanced VPN mode stays in **Settings → Tunnel**. Default peer IP is `10.7.0.1`.
 
-## 4. Import the Cellular Shortcut
+## 4. Import and edit the Cellular Shortcut
 
-The files committed in [`shortcuts/`](shortcuts/) are already `AEA1`-signed. Import **Locus Cellular Connect** from the repo or from the build 20 IPA. The file is `Locus Cellular Connect.shortcut`, so Shortcuts keeps the spaced name Locus runs. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`, and its waits are 2 seconds. Re-import this copy. The bundled Shortcut already selects `td-home`. On `phase1`, `td-home` is turned Off and disconnected before LocalDevVPN starts. On `restore_vpn`, the first VPN action turns On Demand off for `td-home`, then LocalDevVPN is disconnected, and `td-home` is turned On Demand On. Do not use Connect for `td-home`; that fails with `NEVPNErrorDomain` error 2 after LocalDevVPN has disabled the profile. Also open iOS **Settings → VPN → LocalDevVPN (i)** and turn **OFF Connect On Demand**. Settings → **Cellular Setup** can share the bundled file.
+The files committed in [`shortcuts/`](shortcuts/) are already `AEA1`-signed. Import **Locus Cellular Connect** from the repo or from the build 20 IPA. The file is `Locus Cellular Connect.shortcut`, so Shortcuts keeps the spaced name Locus runs. Keep that name. Do not add import questions; they crashed Shortcuts on iOS 27.
+
+Locus cannot change a Shortcut after it is saved. The bundled file restores `td-home` because those actions name `td-home`. It does not detect whichever VPN was connected.
+
+After import, open **Locus Cellular Connect** in Apple Shortcuts and edit the six actions that say `td-home`:
+
+1. In the `phase1` branch, **Set On Demand** Off for `td-home`.
+2. In that same branch, **Disconnect** `td-home`.
+3. In the empty-input branch at the bottom, **Set On Demand** Off for `td-home`.
+4. In that same branch, **Disconnect** `td-home`.
+5. In the `restore_vpn` branch, **Set On Demand** Off for `td-home`. The next VPN action disconnects LocalDevVPN. Leave that LocalDevVPN action alone.
+6. At the end of `restore_vpn`, **Set On Demand** On for `td-home`.
+
+Point all six at your own VPN profile. If you do not use another VPN, delete those six actions. Leave LocalDevVPN actions unchanged. Do not replace the restore step with **Connect** for your VPN; iOS rejects that with `NEVPNErrorDomain` error 2 while LocalDevVPN holds the slot.
+
+Also open iOS **Settings → VPN → LocalDevVPN (i)** and turn **OFF Connect On Demand**. Settings → **Cellular Setup** can share the bundled file.
 
 If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 
