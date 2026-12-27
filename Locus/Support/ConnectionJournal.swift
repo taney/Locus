@@ -70,8 +70,8 @@ enum ConnectionJournal {
     static let defaultsKey = "locus.bootstrapSession"
     static let stallTimeout: TimeInterval = 25
     static let staleTimeout: TimeInterval = 90
-    /// `phase1` waits 8s for LocalDevVPN; keep a little slack for Shortcuts hops.
-    static let blinkCallbackTimeout: TimeInterval = 18
+    /// `phase1` waits 8s for LocalDevVPN; keep slack for Shortcuts hops and VPN switching.
+    static let blinkCallbackTimeout: TimeInterval = 28
     /// `restore_vpn` waits 6s after disabling LocalDevVPN, then reconnects WireGuard.
     /// Older imported Shortcuts still wait 3s, so the timeout covers both.
     static let restoreCallbackTimeout: TimeInterval = 22
@@ -459,10 +459,16 @@ enum TeleportHandshakePolicy {
         needsHeal: Bool,
         daemonReady: Bool,
         pathReady: Bool,
-        badge: String
+        badge: String,
+        failureMessage: String? = nil
     ) -> String {
         if isConnecting { return "Connecting…" }
-        if needsHeal { return "Needs Heal" }
+        if needsHeal {
+            if let failureMessage, !failureMessage.isEmpty {
+                return failureMessage
+            }
+            return "Needs Heal"
+        }
         if pathReady && !daemonReady {
             return "\(badge) · daemon asleep"
         }

@@ -136,6 +136,8 @@ struct StatusBarView: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
 
             Spacer(minLength: 8)
 

@@ -253,9 +253,9 @@ final class CellularSelfHealTests: XCTestCase {
     func testWatchdogTreatsMissingBlinkCallbackAsBlinkedWhenCellularIsOff() {
         var session = openWrtSession(
             phase: .awaitingBlink,
-            startedAt: Date().addingTimeInterval(-20)
+            startedAt: Date().addingTimeInterval(-32)
         )
-        session.awaitingCallbackSince = Date().addingTimeInterval(-19)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-30)
         XCTAssertEqual(
             ConnectionJournal.watchdogAction(
                 session: session,
@@ -303,7 +303,7 @@ final class CellularSelfHealTests: XCTestCase {
 
     func testWatchdogRetriesDaemonWhenBlinkTimesOutButNetworkIsAlreadyUp() {
         var session = openWrtSession(phase: .awaitingBlink)
-        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-30)
         XCTAssertEqual(
             ConnectionJournal.watchdogAction(
                 session: session,
@@ -543,6 +543,26 @@ final class CellularSelfHealTests: XCTestCase {
                 shortcutInFlight: false,
                 simulationActive: false
             )
+        )
+    }
+
+    func testAsleepDaemonAfterBlinkRestoresCellularBeforeDroppingLocalDevVPN() {
+        let session = openWrtSession(launchedLocalDevVPN: true)
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: true,
+                locationSet: false
+            ),
+            .restoreCellular
+        )
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(
+                for: session,
+                daemonConnected: true,
+                locationSet: true
+            ),
+            .restoreVPN
         )
     }
 

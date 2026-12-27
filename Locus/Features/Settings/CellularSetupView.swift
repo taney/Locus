@@ -28,10 +28,10 @@ struct CellularSetupView: View {
 
                     VStack(alignment: .leading, spacing: 14) {
                         step(1, "phase1 / phase1_keep_vpn", "phase1 turns td-home On Demand off and disconnects it, then Cellular Data Off → localdevvpn://enable → locus://connect?stage=blinked. phase1_keep_vpn keeps OpenWrt.")
-                        step(2, "OpenWrt restore", "If this blink kept OpenWrt, Locus immediately runs restore_cellular so Cellular Data is back on before the daemon retry.")
-                        step(3, "Locus", "Waits for LocalDevVPN only when this blink started it, then connects 10.7.0.1:49152 and sets the location if one is already chosen.")
-                        step(4, "restore_cellular or restore_vpn", "If no location is chosen yet, restore_cellular turns Cellular Data back on and LocalDevVPN stays up until you pick a place. After the location is set, restore_vpn turns Cellular Data on, disconnects LocalDevVPN, and turns td-home On Demand back on.")
-                        step(5, "stage=done", "The simulated location stays active after td-home returns. A failed attempt restores the network and stops.")
+                        step(2, "Locus", "Waits until LocalDevVPN is connected, then connects the developer tunnel and sets the selected location.")
+                        step(3, "Cellular Data", "If the tunnel is still asleep, Locus turns Cellular Data back on once and keeps LocalDevVPN connected while it retries.")
+                        step(4, "restore_vpn", "After the location is set, Locus disconnects LocalDevVPN and turns td-home On Demand back on. The simulated location stays active.")
+                        step(5, "Failure", "If a step fails, Locus restores the network, shows which step failed, and stops.")
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)

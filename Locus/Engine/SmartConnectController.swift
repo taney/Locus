@@ -88,7 +88,8 @@ final class SmartConnectController: ObservableObject {
             needsHeal: needsHeal,
             daemonReady: loopbackReady,
             pathReady: loopbackPathReady,
-            badge: snapshot.badge
+            badge: snapshot.badge,
+            failureMessage: needsHeal ? statusMessage : nil
         )
     }
 
@@ -400,6 +401,7 @@ final class SmartConnectController: ObservableObject {
         }
 
         if stage == "blinked" || stored?.phase == .awaitingBlink {
+            cancelWatchdog()
             if var stored {
                 stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .stageBlinked)
                 stored.awaitingCallbackSince = Date()
@@ -408,8 +410,6 @@ final class SmartConnectController: ObservableObject {
                 journalPhase = stored.phase
             }
             if stored == nil {
-                // Shortcut was started by hand, so no journal exists. Empty input
-                // takes the phase1 path, which drops td-home and enables LocalDevVPN.
                 let synthesized = ConnectionJournal.manualBlinkSession(from: snapshot, launchID: launchID)
                 ConnectionJournal.save(synthesized)
                 stored = synthesized
@@ -418,65 +418,62 @@ final class SmartConnectController: ObservableObject {
             }
 
             let current = ConnectionJournal.load() ?? stored
-            // OpenWrt needs Cellular Data (and the remote loopback path) back
-            // before Locus judges or retries the developer tunnel.
-            if let current, ConnectionJournal.shouldRestoreNetworkBeforeDaemonRetry(current) {
-                var pending = current
-                pending.pendingDaemonRetryAfterRestore = true
-                pending.restoreNetworkBeforeDaemonRetry = true
-                ConnectionJournal.save(pending)
-                activeSession = pending
-                statusMessage = "Cellular blink finished. Restoring Cellular Data before retrying the developer tunnel…"
-                await runRestore(for: pending, daemonConnected: true)
-                return
-            }
-
             if current?.launchedLocalDevVPN == true {
                 let localReady = await waitForLocalDevVPN(vpn: vpn)
                 if !localReady {
-                    if var failed = ConnectionJournal.load() ?? current {
-                        failed.phase = .failed
-                        failed.pendingDaemonRetryAfterRestore = false
-                        ConnectionJournal.save(failed)
-                        activeSession = failed
-                        journalPhase = .failed
-                    }
-                    needsHeal = true
-                    tunnelFailedBeforeRestore = true
-                    statusMessage = "LocalDevVPN did not connect. Restoring Cellular Data and the previous VPN…"
-                    if let failed = ConnectionJournal.load() ?? current {
-                        await runRestore(for: failed, daemonConnected: false)
-                    }
+                    await failCellularAttempt(
+                        "LocalDevVPN did not connect.",
+                        session: session,
+                        stored: current
+                    )
                     return
                 }
             }
+
+            // Keep LocalDevVPN up and set the location before any restore.
+            // The working manual sequence turns Cellular Data back on only
+            // after Locus is open; if the daemon is still asleep, restore
+            // Cellular Data once while LocalDevVPN stays connected, then retry.
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
-            // The Shortcut turned Cellular Data off for this blink. Restore it
-            // whether the daemon came up or the retry timed out. If a location
-            // is already set, restore `td-home` in that same step.
             if var stored = ConnectionJournal.load() ?? stored {
                 if connected {
                     stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .daemonConnected)
-                } else {
-                    stored.phase = .failed
+                    stored.pendingDaemonRetryAfterRestore = false
+                    stored.locationSetBeforeRestore = session.status == .active
+                    ConnectionJournal.save(stored)
+                    activeSession = stored
+                    journalPhase = stored.phase
+                    if session.pin != nil || session.simulated != nil, session.status != .active {
+                        await failCellularAttempt(
+                            session.lastError ?? "Could not set the location.",
+                            session: session,
+                            stored: stored
+                        )
+                        return
+                    }
+                    await runRestore(
+                        for: stored,
+                        daemonConnected: true,
+                        locationSet: session.status == .active
+                    )
+                    return
                 }
-                stored.pendingDaemonRetryAfterRestore = stored.launchedLocalDevVPN != true
-                stored.locationSetBeforeRestore = session.status == .active
-                ConnectionJournal.save(stored)
-                activeSession = stored
-                journalPhase = stored.phase
-                tunnelFailedBeforeRestore = !connected
-                if !connected {
-                    needsHeal = true
+
+                if ConnectionJournal.cellularIsOff(snapshot) {
+                    stored.pendingDaemonRetryAfterRestore = true
+                    stored.locationSetBeforeRestore = false
+                    ConnectionJournal.save(stored)
+                    activeSession = stored
+                    statusMessage = "Developer tunnel is still asleep. Turning Cellular Data back on…"
+                    await runRestore(for: stored, daemonConnected: true, locationSet: false)
+                    return
                 }
-                await runRestore(
-                    for: stored,
-                    daemonConnected: connected,
-                    locationSet: session.status == .active
+
+                await failCellularAttempt(
+                    "Developer tunnel did not come up.",
+                    session: session,
+                    stored: stored
                 )
-            } else if !connected {
-                needsHeal = true
-                statusMessage = "Developer tunnel did not come up. Tap Connect to try again."
             }
             return
         }
@@ -500,11 +497,15 @@ final class SmartConnectController: ObservableObject {
         tunnelFailedBeforeRestore = false
 
         if failedBlink {
+            let message = statusMessage ?? "Connect failed."
             clearJournal()
             needsHeal = true
             lastCellularAttemptFailed = true
             needsRemoteVPNRestore = false
-            statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Tap Connect to try again."
+            statusMessage = message.hasSuffix("Network restored.")
+                ? message
+                : "\(message) Network restored."
+            session.lastError = statusMessage
             return
         }
 
@@ -519,12 +520,14 @@ final class SmartConnectController: ObservableObject {
         }
 
         await refreshLoopback(vpn: vpn)
-        if shouldRetry, !loopbackReady {
-            await waitForDaemon(vpn: vpn, timeout: 4)
+        if shouldRetry {
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
             if !connected {
-                clearJournal()
-                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
+                await failCellularAttempt(
+                    "Developer tunnel did not come up.",
+                    session: session,
+                    stored: stored
+                )
                 return
             }
         }
@@ -533,20 +536,18 @@ final class SmartConnectController: ObservableObject {
         needsHeal = false
         if session.pin != nil || session.simulated != nil {
             await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
-            if session.status != .active {
-                finishFailedCellularAttempt(session.lastError ?? "Could not set the location.")
-                restoreRemoteVPNAfterStop()
-            }
             return
         }
 
         if loopbackReady {
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            statusMessage = "Developer tunnel ready. Drop a pin and teleport."
         } else {
-            needsHeal = true
-            lastCellularAttemptFailed = true
-            statusMessage = "Developer tunnel did not come up. Tap Connect to try again."
-            restoreRemoteVPNAfterStop()
+            await failCellularAttempt(
+                "Developer tunnel did not come up.",
+                session: session,
+                stored: stored
+            )
         }
     }
 
@@ -577,7 +578,7 @@ final class SmartConnectController: ObservableObject {
         vpn: LoopbackVPNController
     ) async -> Bool {
         statusMessage = "Connecting developer tunnel…"
-        let deadline = Date().addingTimeInterval(8)
+        let deadline = Date().addingTimeInterval(12)
         var delay: UInt64 = 300_000_000
         while Date() < deadline {
             await refreshLoopback(vpn: vpn)
@@ -624,6 +625,9 @@ final class SmartConnectController: ObservableObject {
         }
         var stored = session
         let failed = !daemonConnected || stored.phase == .failed || tunnelFailedBeforeRestore
+        if failed, session.launchedLocalDevVPN == true {
+            action = .restoreVPN
+        }
         stored.phase = .awaitingRestore
         stored.awaitingCallbackSince = Date()
         stored.launchID = stored.launchID ?? launchID
@@ -639,9 +643,11 @@ final class SmartConnectController: ObservableObject {
         case .restoreVPN:
             needsRemoteVPNRestore = false
             launchShortcut(input: RestoreAction.restoreVPN.rawValue)
-            statusMessage = failed
-                ? "Developer tunnel did not come up. Restoring Cellular Data and previous VPN…"
-                : "Restoring previous VPN…"
+            if !failed {
+                statusMessage = locationSet
+                    ? "Location set. Restoring Cellular Data and previous VPN…"
+                    : "Restoring previous VPN…"
+            }
         case .restoreCellular:
             launchShortcut(input: RestoreAction.restoreCellular.rawValue)
             statusMessage = failed
@@ -652,7 +658,12 @@ final class SmartConnectController: ObservableObject {
                 clearJournal()
                 lastCellularAttemptFailed = true
                 needsHeal = true
-                statusMessage = "Developer tunnel did not come up. Tap Connect to try again."
+                let message = statusMessage ?? "Connect failed."
+                statusMessage = message.hasSuffix("Network restored.") ? message : "\(message) Network restored."
+                boundSession?.lastError = statusMessage
+            } else if stored.pendingDaemonRetryAfterRestore == true,
+                      let boundSession, let boundPairing, let boundVPN {
+                await handleRestoreDone(session: boundSession, pairing: boundPairing, vpn: boundVPN)
             } else {
                 clearJournal()
                 needsHeal = false
@@ -855,11 +866,12 @@ final class SmartConnectController: ObservableObject {
             await restoreRemoteVPNAfterLocationIfNeeded(session: session)
             return
         }
-        let message = session.lastError ?? "Could not open the developer tunnel."
-        statusMessage = message
+        let message = session.lastError ?? "Could not set the location."
+        statusMessage = "\(message) Network restored."
         needsHeal = true
         machine.handshakeFailed(message)
-        finishFailedCellularAttempt(message)
+        session.lastError = statusMessage
+        finishFailedCellularAttempt(statusMessage ?? message)
         restoreRemoteVPNAfterStop()
     }
 
@@ -886,6 +898,32 @@ final class SmartConnectController: ObservableObject {
         clearJournal()
         needsHeal = true
         statusMessage = message
+    }
+
+    /// Restore the network once, show which step failed, and stop.
+    private func failCellularAttempt(
+        _ step: String,
+        session: SpoofSession,
+        stored: BootstrapSession?
+    ) async {
+        needsHeal = true
+        tunnelFailedBeforeRestore = true
+        lastCellularAttemptFailed = true
+        let message = "\(step) Restoring network…"
+        statusMessage = message
+        session.lastError = step
+        if var failed = stored ?? ConnectionJournal.load() {
+            failed.phase = .failed
+            failed.pendingDaemonRetryAfterRestore = false
+            ConnectionJournal.save(failed)
+            activeSession = failed
+            journalPhase = .failed
+            await runRestore(for: failed, daemonConnected: false)
+        } else {
+            finishFailedCellularAttempt("\(step) Network restored.")
+            session.lastError = "\(step) Network restored."
+            restoreRemoteVPNAfterStop()
+        }
     }
 
     /// After the location is set, disconnect LocalDevVPN and put `td-home` back.

@@ -99,7 +99,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.7** (build **17**)
+Version: **1.1.8** (build **18**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -171,6 +171,13 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.8 (18)
+
+- If the developer tunnel is already up, Locus reuses it and sets the location without running the Shortcut.
+- On cellular, Locus starts LocalDevVPN once, waits until that tunnel is connected, and sets the selected location before restoring the network.
+- If the daemon is still asleep after the blink, Locus turns Cellular Data back on once while LocalDevVPN stays connected, then retries. Only after the location is set does it disconnect LocalDevVPN and restore `td-home`.
+- A failed step restores the network, shows which step failed, and stops. The existing Shortcut does not need to be re-imported.
 
 ### 1.1.7 (17)
 
