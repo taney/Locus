@@ -354,6 +354,32 @@ enum BootstrapStageMachine {
     }
 }
 
+/// A failed cellular blink must not start `phase1` again by itself.
+/// Foreground, auto-connect, and network callbacks can only continue an
+/// in-flight Shortcut. The user taps Connect to try again.
+enum CellularConnectRetryPolicy {
+    static func shouldAutoStartPhase1(
+        userInitiated: Bool,
+        lastAttemptFailed: Bool
+    ) -> Bool {
+        if userInitiated { return true }
+        return !lastAttemptFailed
+    }
+
+    static func handoffOverlayVisible(
+        phase: BootstrapPhase,
+        cellularOff: Bool
+    ) -> Bool {
+        switch phase {
+        case .awaitingBlink, .connectingDaemon, .awaitingRestore:
+            return true
+        case .failed, .idle:
+            _ = cellularOff
+            return false
+        }
+    }
+}
+
 /// Rules for treating Connect / Teleport as successful.
 /// An OpenWrt path (TCP RST) is not daemon-ready, and a dropped pin is not a
 /// system-wide spoof until `SimulateLocation` actually succeeds.

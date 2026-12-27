@@ -59,7 +59,7 @@ shortcuts sign --mode anyone \
   --output Locus-Cellular-Connect.shortcut
 ```
 
-Import the signed **Locus Cellular Connect** from the build 15 IPA. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. Re-import this copy so `restore_vpn` can turn LocalDevVPN Connect On Demand off and disconnect it before reconnecting WireGuard. On import, choose **LocalDevVPN** on the Set On Demand and Disconnect lines, and choose your OpenWrt WireGuard profile on Connect to VPN. Then open iOS **Settings → VPN → LocalDevVPN (i)** and turn **OFF Connect On Demand**. If that stays on, iOS reconnects LocalDevVPN immediately and `td-home` cannot take over. Settings → **Cellular Setup** can share the bundled file.
+Import the signed **Locus Cellular Connect** from the build 15 IPA. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. Re-import this copy. On `phase1`, choose `td-home` for Set On Demand Off and Disconnect before LocalDevVPN starts. On `restore_vpn`, choose LocalDevVPN for Set On Demand Off and Disconnect, then choose `td-home` for Set On Demand On. Do not use Connect for `td-home`; that fails with `NEVPNErrorDomain` error 2 after LocalDevVPN has disabled the profile. Also open iOS **Settings → VPN → LocalDevVPN (i)** and turn **OFF Connect On Demand**. Settings → **Cellular Setup** can share the bundled file.
 
 If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 

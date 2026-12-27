@@ -315,12 +315,18 @@ final class CellularSelfHealTests: XCTestCase {
                 let params = action["WFWorkflowActionParameters"] as? [String: Any]
                 return params?["WFVPNOperation"] as? String
             }
-            XCTAssertEqual(operations, ["Set On Demand", "Disconnect", "Connect"], name)
-            let onDemand = try XCTUnwrap(actions.first {
-                ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFVPNOperation"] as? String == "Set On Demand"
-            })
-            let params = try XCTUnwrap(onDemand["WFWorkflowActionParameters"] as? [String: Any])
-            XCTAssertEqual(params["WFOnDemandValue"] as? Bool, false, name)
+            XCTAssertEqual(
+                operations,
+                ["Set On Demand", "Disconnect", "Set On Demand", "Set On Demand", "Disconnect", "Set On Demand", "Disconnect"],
+                name
+            )
+            let onDemandValues = actions.compactMap { action -> Bool? in
+                let params = action["WFWorkflowActionParameters"] as? [String: Any]
+                guard params?["WFVPNOperation"] as? String == "Set On Demand" else { return nil }
+                return params?["WFOnDemandValue"] as? Bool
+            }
+            XCTAssertEqual(onDemandValues, [false, true, false, false], name)
+            XCTAssertFalse(operations.contains("Connect"), name)
             let disableIndex = try XCTUnwrap(actions.firstIndex {
                 ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFInput"] as? String
                     == "localdevvpn://disable?scheme=shortcuts"
@@ -330,6 +336,36 @@ final class CellularSelfHealTests: XCTestCase {
             })
             XCTAssertLessThan(disconnectIndex, disableIndex, name)
         }
+    }
+
+    func testFailedRestoreDoesNotAutoRestartPhase1OrKeepHandoffOverlay() {
+        XCTAssertFalse(
+            CellularConnectRetryPolicy.shouldAutoStartPhase1(
+                userInitiated: false,
+                lastAttemptFailed: true
+            )
+        )
+        XCTAssertTrue(
+            CellularConnectRetryPolicy.shouldAutoStartPhase1(
+                userInitiated: true,
+                lastAttemptFailed: true
+            )
+        )
+        XCTAssertTrue(
+            CellularConnectRetryPolicy.shouldAutoStartPhase1(
+                userInitiated: false,
+                lastAttemptFailed: false
+            )
+        )
+        XCTAssertFalse(
+            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .failed, cellularOff: false)
+        )
+        XCTAssertFalse(
+            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .idle, cellularOff: false)
+        )
+        XCTAssertTrue(
+            CellularConnectRetryPolicy.handoffOverlayVisible(phase: .awaitingRestore, cellularOff: true)
+        )
     }
 
     func testExistingShortcutInputsStayCompatible() {

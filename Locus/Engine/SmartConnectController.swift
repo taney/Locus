@@ -32,7 +32,9 @@ final class SmartConnectController: ObservableObject {
     private var didAutoConnect = false
     private var didLaunchHeal = false
     private var healInFlight = false
-    private var didAutoReblinkAfterRestore = false
+    /// Set after a failed blink / restore so foreground and auto-connect cannot
+    /// launch `phase1` again. A manual Connect clears it.
+    private var lastCellularAttemptFailed = false
     private var keepVPNBlinkFailed = false
     private var pendingRemoteVPNRestore = UserDefaults.standard.bool(forKey: SmartConnectController.pendingRemoteVPNRestoreKey)
     private static let pendingRemoteVPNRestoreKey = "locus.pendingRemoteVPNRestore"
@@ -69,14 +71,10 @@ final class SmartConnectController: ObservableObject {
     /// (or the watchdog / self-heal) finishes the restore. While this is set,
     /// Cellular Data may be off, so the map must not fetch tiles or search.
     var cellularHandoffInProgress: Bool {
-        switch journalPhase {
-        case .awaitingBlink, .connectingDaemon, .awaitingRestore:
-            return true
-        case .failed:
-            return ConnectionJournal.cellularIsOff(snapshot)
-        case .idle:
-            return false
-        }
+        CellularConnectRetryPolicy.handoffOverlayVisible(
+            phase: journalPhase,
+            cellularOff: ConnectionJournal.cellularIsOff(snapshot)
+        )
     }
 
     var statusLabel: String {
@@ -148,8 +146,12 @@ final class SmartConnectController: ObservableObject {
         didLaunchHeal = true
         guard autoConnectOnLaunch, pairing.hasPairingFile, !didAutoConnect else { return }
         didAutoConnect = true
+        guard CellularConnectRetryPolicy.shouldAutoStartPhase1(
+            userInitiated: false,
+            lastAttemptFailed: lastCellularAttemptFailed
+        ) else { return }
         if ConnectionJournal.load() == nil {
-            await connect(vpn: vpn, session: session, pairing: pairing)
+            await connect(vpn: vpn, session: session, pairing: pairing, userInitiated: false)
         }
     }
 
@@ -226,14 +228,27 @@ final class SmartConnectController: ObservableObject {
         clearJournal()
         needsHeal = false
         machine.reset()
-        await connect(vpn: vpn, session: session, pairing: pairing)
+        lastCellularAttemptFailed = false
+        await connect(vpn: vpn, session: session, pairing: pairing, userInitiated: true)
     }
 
     func connect(
         vpn: LoopbackVPNController,
         session: SpoofSession,
-        pairing: PairingStore
+        pairing: PairingStore,
+        userInitiated: Bool = true
     ) async {
+        guard CellularConnectRetryPolicy.shouldAutoStartPhase1(
+            userInitiated: userInitiated,
+            lastAttemptFailed: lastCellularAttemptFailed
+        ) else {
+            needsHeal = true
+            statusMessage = "Connect failed. Tap Connect to try again."
+            return
+        }
+        if userInitiated {
+            lastCellularAttemptFailed = false
+        }
         guard !isConnecting else { return }
         bind(vpn: vpn, session: session, pairing: pairing)
         await refreshLoopback(vpn: vpn)
@@ -262,7 +277,6 @@ final class SmartConnectController: ObservableObject {
 
         isConnecting = true
         statusMessage = nil
-        didAutoReblinkAfterRestore = false
         defer { isConnecting = false }
 
         await refreshLoopback(vpn: vpn)
@@ -812,11 +826,7 @@ final class SmartConnectController: ObservableObject {
         statusMessage = message
         needsHeal = true
         machine.handshakeFailed(message)
-        if !didAutoReblinkAfterRestore {
-            didAutoReblinkAfterRestore = true
-            statusMessage = "Teleport failed. Retrying Connect…"
-            await connect(vpn: vpn, session: session, pairing: pairing)
-        }
+        finishFailedCellularAttempt(message)
     }
 
     private func recoverAfterFailedDaemonRetry(
@@ -826,23 +836,21 @@ final class SmartConnectController: ObservableObject {
     ) async {
         needsHeal = true
         machine.handshakeFailed(session.lastError ?? "Developer tunnel did not come up.")
-        statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Retrying Connect…"
-        if !didAutoReblinkAfterRestore {
-            didAutoReblinkAfterRestore = true
-            needsHeal = false
-            await connect(vpn: vpn, session: session, pairing: pairing)
-            if handshakeSucceeded(session: session) {
-                needsHeal = false
-                return
-            }
-        }
-        needsHeal = true
         keepVPNBlinkFailed = true
-        statusMessage = session.lastError
-            ?? "Cellular Data restored, but the developer tunnel did not come up. Tap the status pill to heal."
+        let message = session.lastError
+            ?? "Cellular Data restored, but the developer tunnel did not come up. Tap Connect to try again."
+        finishFailedCellularAttempt(message)
         if session.pin != nil || session.simulated != nil {
-            session.lastError = statusMessage
+            session.lastError = message
         }
+    }
+
+    /// Stop the handoff overlay and refuse automatic `phase1` until the user taps Connect.
+    private func finishFailedCellularAttempt(_ message: String) {
+        lastCellularAttemptFailed = true
+        clearJournal()
+        needsHeal = true
+        statusMessage = message
     }
 
     /// After Stop, put `td-home` back if this session kept LocalDevVPN so the

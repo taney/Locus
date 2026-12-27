@@ -9,7 +9,7 @@ on:
       runner:
         description: Hosted runner pool
         type: choice
-        default: xcode-27-xlarge
+        default: xcode-27
         options:
           - xcode-27-xlarge
           - xcode-27
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'xcode-27-xlarge' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
 

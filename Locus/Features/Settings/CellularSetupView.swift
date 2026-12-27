@@ -27,7 +27,7 @@ struct CellularSetupView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        step(1, "phase1 / phase1_keep_vpn", "Cellular Data Off → optional localdevvpn://enable → locus://connect?stage=blinked. OpenWrt keeps the WireGuard tunnel.")
+                        step(1, "phase1 / phase1_keep_vpn", "phase1 turns td-home On Demand off and disconnects it, then Cellular Data Off → localdevvpn://enable → locus://connect?stage=blinked. phase1_keep_vpn keeps OpenWrt.")
                         step(2, "OpenWrt restore", "If this blink kept OpenWrt, Locus immediately runs restore_cellular so Cellular Data is back on before the daemon retry.")
                         step(3, "Locus", "Waits for LocalDevVPN only when this blink started it, then retries 10.7.0.1:49152 and the DVT handshake")
                         step(4, "restore_cellular or restore_vpn", "Turns Cellular Data back on. restore_vpn turns LocalDevVPN Connect On Demand off, disconnects it, waits 6s, and reconnects your WireGuard profile.")
@@ -40,7 +40,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On a fresh import, pick LocalDevVPN on the Set On Demand and Disconnect lines, and pick your OpenWrt WireGuard profile on Connect to VPN. Turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as restore_vpn disconnects it, and td-home cannot take the VPN slot.")
+                        Text("On a fresh import, pick td-home on the phase1 Set On Demand Off and Disconnect lines. On restore_vpn, pick LocalDevVPN for Set On Demand Off and Disconnect, then pick td-home for the final Set On Demand On. Do not use Connect for td-home: iOS disables that profile while LocalDevVPN holds the slot. Also turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i).")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
