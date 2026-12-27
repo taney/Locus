@@ -13,7 +13,7 @@
 		170627CC7AAA8335B2A3277F /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = D8943CD40A866E202F7964F6 /* AppIcon.icon */; };
 		1A9609434342E76342B42B54 /* LocusEasterEggView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 361C48381EA09BB299BD110E /* LocusEasterEggView.swift */; };
 		1CBCD6A08AA473AB0CB526CA /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EA9F9A2A821575AEE768E67 /* Theme.swift */; };
-		1D6DDFD461C853901198E5C5 /* Locus-Cellular-Connect.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 4BC62CC732C7A0FF7EB6C2A0 /* Locus-Cellular-Connect.shortcut */; };
+		1D6DDFD461C853901198E5C5 /* Locus Cellular Connect.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 4BC62CC732C7A0FF7EB6C2A0 /* Locus Cellular Connect.shortcut */; };
 		209367C3B0C051FD048821AC /* SmartConnectMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C118EA7D2DDC751E56D52D /* SmartConnectMachine.swift */; };
 		2D719677D77D851D73D2BA60 /* PairingDocumentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6BE765DFC4FB848609C8AA /* PairingDocumentPicker.swift */; };
 		39FCB8C0E7050B9161E600C6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1C1367D937C33DF4F1FBE6 /* SettingsView.swift */; };
@@ -35,7 +35,7 @@
 		87B0D41458D6AF0D39C9AAA4 /* RoutePlannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D76779E56819A74B78236EF1 /* RoutePlannerSheet.swift */; };
 		8A1C2CC014B32A25DD017AC2 /* ScreenshotDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31BFDA1A35C20BE24DE88CC9 /* ScreenshotDemo.swift */; };
 		8EAFB147F0F0E2AAE207D276 /* RouteBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC0C702516F159A7EF6D853 /* RouteBuilder.swift */; };
-		90A9CF88076B211FEE26F9B8 /* Locus-OpenWrt-Handoff.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 93A4A39B8005AF8BD805BBAD /* Locus-OpenWrt-Handoff.shortcut */; };
+		90A9CF88076B211FEE26F9B8 /* Locus OpenWrt Handoff.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 93A4A39B8005AF8BD805BBAD /* Locus OpenWrt Handoff.shortcut */; };
 		976D8B4B49C6B6588EA59B2F /* LocusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03DE64DA7097F210F1075553 /* LocusApp.swift */; };
 		989DC445559D5B56F04D5D6F /* LoopbackVPNController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A868CBCFA07F5AA401E6F6C7 /* LoopbackVPNController.swift */; };
 		990586B5E613A4C2A3F7F644 /* VPNModeFallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05499865037982C6F0AF3D70 /* VPNModeFallbackTests.swift */; };
@@ -43,6 +43,7 @@
 		AB35A419877FF9CA0B4AB114 /* JoystickPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF6D1EA6EBAAF543339FF81 /* JoystickPad.swift */; };
 		AC1BBA0F82E89EB56800992E /* PairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7977CA785FF0B09F4F88DE7D /* PairingStore.swift */; };
 		B10A777C5622EE884A890643 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1AF0F32E88B4227CA45694 /* RootView.swift */; };
+		A1C3E8B047D24F6A9B1C2D3E /* CellularSelfHealTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D4F9C158E3507BAC2D3E4F /* CellularSelfHealTests.swift */; };
 		BF1C3925075F5CC7D3ADD1D4 /* CellularConnectMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E5E7C3592C778B5BBD8BC9D /* CellularConnectMachineTests.swift */; };
 		BF6952686710F9AAB67FED1E /* ConnectionJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F48B382059B4B820985704B2 /* ConnectionJournal.swift */; };
 		C5B176B29163E524B776757A /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5415BEF759B8C8AF04096B3E /* BackgroundKeepAlive.swift */; };
@@ -110,10 +111,11 @@
 		3B51D4F370EFC220A54A082F /* Locus.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Locus.entitlements; sourceTree = "<group>"; };
 		403A7C1A9AC45490B171226B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		429366C3732ACF4031A7006B /* SetupFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowView.swift; sourceTree = "<group>"; };
-		4BC62CC732C7A0FF7EB6C2A0 /* Locus-Cellular-Connect.shortcut */ = {isa = PBXFileReference; path = "Locus-Cellular-Connect.shortcut"; sourceTree = "<group>"; };
+		4BC62CC732C7A0FF7EB6C2A0 /* Locus Cellular Connect.shortcut */ = {isa = PBXFileReference; path = "Locus Cellular Connect.shortcut"; sourceTree = "<group>"; };
 		5415BEF759B8C8AF04096B3E /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundKeepAlive.swift; sourceTree = "<group>"; };
 		6DF917A85B507FDDCF382E2F /* SilentAudioKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentAudioKeepAlive.swift; sourceTree = "<group>"; };
 		6E5E7C3592C778B5BBD8BC9D /* CellularConnectMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularConnectMachineTests.swift; sourceTree = "<group>"; };
+		B2D4F9C158E3507BAC2D3E4F /* CellularSelfHealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularSelfHealTests.swift; sourceTree = "<group>"; };
 		6E8E04F7EA77FF872F06C4EE /* AppVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersion.swift; sourceTree = "<group>"; };
 		70318CBAACA9A5E5FEFBAF9D /* LoopbackPacketRewriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackPacketRewriter.swift; sourceTree = "<group>"; };
 		79739FA8C12CBD9BD460360C /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
@@ -124,7 +126,7 @@
 		8B8333D95F4709B3391F2AE1 /* CellularConnectMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularConnectMachine.swift; sourceTree = "<group>"; };
 		8EA9F9A2A821575AEE768E67 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		91E2EBD3F6F937176E4EC13F /* DeviceTunnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTunnel.swift; sourceTree = "<group>"; };
-		93A4A39B8005AF8BD805BBAD /* Locus-OpenWrt-Handoff.shortcut */ = {isa = PBXFileReference; path = "Locus-OpenWrt-Handoff.shortcut"; sourceTree = "<group>"; };
+		93A4A39B8005AF8BD805BBAD /* Locus OpenWrt Handoff.shortcut */ = {isa = PBXFileReference; path = "Locus OpenWrt Handoff.shortcut"; sourceTree = "<group>"; };
 		A868CBCFA07F5AA401E6F6C7 /* LoopbackVPNController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackVPNController.swift; sourceTree = "<group>"; };
 		AD401B2BF295561897BDABE6 /* PairableHostAdvertiser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairableHostAdvertiser.swift; sourceTree = "<group>"; };
 		AEFB9A10F8784355D5344D95 /* Locus.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Locus.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -201,8 +203,8 @@
 		2EB19D30DF97CA8331156167 /* shortcuts */ = {
 			isa = PBXGroup;
 			children = (
-				4BC62CC732C7A0FF7EB6C2A0 /* Locus-Cellular-Connect.shortcut */,
-				93A4A39B8005AF8BD805BBAD /* Locus-OpenWrt-Handoff.shortcut */,
+				4BC62CC732C7A0FF7EB6C2A0 /* Locus Cellular Connect.shortcut */,
+				93A4A39B8005AF8BD805BBAD /* Locus OpenWrt Handoff.shortcut */,
 				403A7C1A9AC45490B171226B /* README.md */,
 			);
 			path = shortcuts;
@@ -232,6 +234,7 @@
 			isa = PBXGroup;
 			children = (
 				6E5E7C3592C778B5BBD8BC9D /* CellularConnectMachineTests.swift */,
+				B2D4F9C158E3507BAC2D3E4F /* CellularSelfHealTests.swift */,
 				FC2C3E261B00EB3884796346 /* ConnectionJournalTests.swift */,
 				1DAC49419A02CCAC6168A3A1 /* LoopbackDetectionTests.swift */,
 				CDB15DD94EEDE1C33503D66A /* LoopbackTunnelSettingsTests.swift */,
@@ -463,8 +466,8 @@
 			files = (
 				170627CC7AAA8335B2A3277F /* AppIcon.icon in Resources */,
 				74A5BCF6953128864737A070 /* Assets.xcassets in Resources */,
-				1D6DDFD461C853901198E5C5 /* Locus-Cellular-Connect.shortcut in Resources */,
-				90A9CF88076B211FEE26F9B8 /* Locus-OpenWrt-Handoff.shortcut in Resources */,
+				1D6DDFD461C853901198E5C5 /* Locus Cellular Connect.shortcut in Resources */,
+				90A9CF88076B211FEE26F9B8 /* Locus OpenWrt Handoff.shortcut in Resources */,
 				5A9AC603EA1852BF9FA904B7 /* README.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -477,6 +480,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BF1C3925075F5CC7D3ADD1D4 /* CellularConnectMachineTests.swift in Sources */,
+				A1C3E8B047D24F6A9B1C2D3E /* CellularSelfHealTests.swift in Sources */,
 				DE1B0827E1D2727AF96469CD /* ConnectionJournalTests.swift in Sources */,
 				092F03B22D7A1A794C36FAF3 /* LoopbackDetectionTests.swift in Sources */,
 				6F362DF6C16F9210C257B566 /* LoopbackTunnelSettingsTests.swift in Sources */,
@@ -605,7 +609,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -619,7 +623,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -638,7 +642,7 @@
 				CODE_SIGN_ENTITLEMENTS = Locus/Resources/Locus.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -649,7 +653,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Vendor/idevice",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
@@ -705,7 +709,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -725,7 +729,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -760,12 +764,12 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = LocusTunnel/LocusTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LocusTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = co.taney.locus.tunnel;
 				PRODUCT_NAME = LocusTunnel;
 				SDKROOT = iphoneos;
@@ -779,12 +783,12 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = LocusTunnel/LocusTunnel.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LocusTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = co.taney.locus.tunnel;
 				PRODUCT_NAME = LocusTunnel;
 				SDKROOT = iphoneos;
@@ -800,7 +804,7 @@
 				CODE_SIGN_ENTITLEMENTS = Locus/Resources/Locus.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 20;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -811,7 +815,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Vendor/idevice",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.10;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",

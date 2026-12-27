@@ -23,7 +23,9 @@ enum SmartConnectMachine {
     /// RemotePairing / developer tunnel. Lockdown `62078` is the wrong probe:
     /// Locus opens `tunnel_create_rppairing` on `49152`.
     static let probePort: UInt16 = 49152
-    static let probeTimeout: TimeInterval = 1.0
+    /// Local loopback answers immediately. A shorter cap keeps the ready-poll
+    /// from sitting on an unreachable probe.
+    static let probeTimeout: TimeInterval = 0.4
 
     /// `daemonReady` means `remotepairingd` accepted TCP on 49152.
     /// A live OpenWrt or loopback *path* is not enough on cellular.

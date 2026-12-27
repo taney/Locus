@@ -93,6 +93,12 @@ final class SmartConnectMachineTests: XCTestCase {
         )
         snapshot.shouldRestorePreviousVPN = true
         session.initialSnapshot = snapshot
+        session.launchedLocalDevVPN = false
+        XCTAssertEqual(
+            ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
+            .restoreCellular
+        )
+        session.launchedLocalDevVPN = true
         XCTAssertEqual(
             ConnectionJournal.restoreActionAfterBlink(for: session, daemonConnected: false),
             .restoreVPN

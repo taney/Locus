@@ -9,7 +9,7 @@ on:
       runner:
         description: Hosted runner pool
         type: choice
-        default: xcode-27-xlarge
+        default: xcode-27
         options:
           - xcode-27-xlarge
           - xcode-27
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'xcode-27-xlarge' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +29,34 @@ jobs:
           xcodebuild -version
           xcodebuild -version | grep -q "Xcode 27.1" || { echo "Expected Xcode 27.1"; exit 1; }
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Sign bundled Shortcuts
+        run: |
+          set -euo pipefail
+          echo "shortcuts: $(command -v shortcuts)"
+          shortcuts sign --help || true
+          shopt -s nullglob
+          files=(shortcuts/*.shortcut)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No .shortcut files found"
+            exit 1
+          fi
+          for src in "${files[@]}"; do
+            if python3 -c 'import sys; from pathlib import Path; raise SystemExit(0 if Path(sys.argv[1]).read_bytes().startswith(b"AEA1") else 1)' "$src"; then
+              echo "Already AEA1-signed: $src"
+              continue
+            fi
+            echo "Signing $src"
+            python3 -c 'import sys; from pathlib import Path; data=Path(sys.argv[1]).read_bytes()[:8]; print("unsigned magic", data)' "$src"
+            signed="${src}.signed"
+            rm -f "$signed"
+            if ! shortcuts sign --mode anyone --input "$src" --output "$signed"; then
+              echo "shortcuts sign --mode anyone failed for $src"
+              exit 1
+            fi
+            python3 -c 'import sys; from pathlib import Path; p=Path(sys.argv[1]); data=p.read_bytes(); print("signed magic", data[:8], "size", len(data)); raise SystemExit(0 if data.startswith(b"AEA1") else f"{p} is not an Apple Encrypted Archive (AEA1)")' "$signed"
+            mv "$signed" "$src"
+          done
 
       - name: Unit tests
         run: |
@@ -68,6 +96,7 @@ jobs:
           ls -la "$NAME"
           shasum -a 256 "$NAME"
           ls Payload/Locus.app | grep -i shortcut
+          python3 -c 'import sys, zipfile; ipa=sys.argv[1]; archive=zipfile.ZipFile(ipa); shortcuts=[name for name in archive.namelist() if name.endswith(".shortcut")]; assert shortcuts, "IPA contains no .shortcut files"; [print(name, "magic", archive.read(name)[:8], "size", len(archive.read(name))) for name in shortcuts]; bad=[name for name in shortcuts if (lambda data: data.startswith(b"bplist00") or data.lstrip().startswith(b"<?xml") or data.lstrip().startswith(b"<plist") or not data.startswith(b"AEA1"))(archive.read(name))]; raise SystemExit(("unsigned or non-AEA1 shortcut: " + ", ".join(bad)) if bad else 0)' "$NAME"
 
       - uses: actions/upload-artifact@v4
         with:

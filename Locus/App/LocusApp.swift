@@ -59,15 +59,7 @@ struct LocusApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     vpn.refresh()
-                    Task {
-                    await connect.healIfNeeded(
-                        vpn: vpn,
-                        session: session,
-                        pairing: pairing,
-                        afterKill: false
-                    )
-                }
-                connect.handleBecameActive(session: session, pairing: pairing, vpn: vpn)
+                    connect.handleBecameActive(session: session, pairing: pairing, vpn: vpn)
                 }
             }
         }

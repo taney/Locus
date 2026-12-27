@@ -136,6 +136,8 @@ struct StatusBarView: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
 
             Spacer(minLength: 8)
 
@@ -233,6 +235,7 @@ struct BottomControlsView: View {
                 if session.isSpoofing {
                     Button {
                         session.stop(pairing: pairing)
+                        connect.restoreRemoteVPNAfterStop()
                     } label: {
                         Text("Stop")
                             .font(.subheadline.weight(.bold))
@@ -265,7 +268,7 @@ struct BottomControlsView: View {
                             session.lastError = "Tap the map to drop a pin first."
                             return
                         }
-                        session.teleport(to: pin, pairing: pairing)
+                        Task { await connect.teleportOrConnect(vpn: vpn, session: session, pairing: pairing) }
                     } label: {
                         Text("Teleport")
                             .font(.subheadline.weight(.bold))

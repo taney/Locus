@@ -82,23 +82,27 @@ final class CellularConnectMachineTests: XCTestCase {
         XCTAssertEqual(CellularConnectMachine.phase1Input, "phase1")
         XCTAssertEqual(CellularConnectMachine.phase1KeepVPNInput, "phase1_keep_vpn")
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: false).shortcutInput,
+            CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: false, daemonReady: true).shortcutInput,
             "phase1_keep_vpn"
         )
         XCTAssertEqual(
-            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true).shortcutInput,
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: true).shortcutInput,
             "phase1_keep_vpn"
+        )
+        XCTAssertEqual(
+            CellularBlinkPlan.plan(vpnKind: .remoteLoopback, remoteRouteToPeer: true, daemonReady: false).shortcutInput,
+            "phase1"
         )
         let url = CellularConnectMachine.shortcutRunURL(
             name: CellularConnectMachine.defaultShortcutName,
-            input: CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true).shortcutInput
+            input: CellularBlinkPlan.plan(vpnKind: .vpnNoLoopback, remoteRouteToPeer: true, daemonReady: false).shortcutInput
         )
         XCTAssertEqual(
             URLComponents(url: url!, resolvingAgainstBaseURL: false)?
                 .queryItems?
                 .first(where: { $0.name == "text" })?
                 .value,
-            "phase1_keep_vpn"
+            "phase1"
         )
     }
 }

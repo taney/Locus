@@ -4,6 +4,8 @@ import SwiftUI
 struct MapHomeView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var vpn: LoopbackVPNController
+    @EnvironmentObject private var connect: SmartConnectController
 
     @StateObject private var search = PlaceSearchCompleter()
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
@@ -36,6 +38,13 @@ struct MapHomeView: View {
             // Keep Map inside the safe layout bounds so MapProxy.convert matches
             // finger position. Ignoring the safe area makes the tiles full-bleed but
             // shifts convert() upward by ~status-bar height.
+            if connect.cellularHandoffInProgress {
+                // Cellular Data is off for part of the blink / restore handoff.
+                // Keeping Map out of the hierarchy stops MapKit from fetching tiles
+                // and raising the iOS "Cellular Data is Turned Off" alert when Locus
+                // comes back to the foreground before the Shortcut restores Cellular.
+                cellularHandoffPlaceholder
+            } else {
             MapReader { proxy in
                 Map(position: $position) {
                     UserAnnotation()
@@ -113,6 +122,7 @@ struct MapHomeView: View {
                 }
             }
             .background(Color.black.ignoresSafeArea())
+            }
 
             topChrome
         }
@@ -148,6 +158,25 @@ struct MapHomeView: View {
             )
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private var cellularHandoffPlaceholder: some View {
+        ZStack {
+            Color.black
+            VStack(spacing: 10) {
+                ProgressView()
+                    .tint(LocusTheme.accent)
+                Text("Switching networks…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("The map reloads when Cellular Data is back.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(20)
+            .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func placePin(at point: CGPoint, proxy: MapProxy) {
@@ -196,6 +225,7 @@ struct MapHomeView: View {
                     searchFocused = false
                 }
                 .onChange(of: searchText) { _, value in
+                    guard !connect.cellularHandoffInProgress else { return }
                     search.query = value
                 }
             if searchFocused || !searchText.isEmpty {
@@ -336,6 +366,7 @@ struct MapHomeView: View {
     }
 
     private func select(completion: MKLocalSearchCompletion) {
+        guard !connect.cellularHandoffInProgress else { return }
         Task {
             let request = MKLocalSearch.Request(completion: completion)
             if let response = try? await MKLocalSearch(request: request).start(),
@@ -352,11 +383,16 @@ struct MapHomeView: View {
                     session.addFavorite(name: title, coordinate: coord)
                     session.pushNamedRecent(name: title, coordinate: coord)
                 }
+                await connect.teleportOrConnect(vpn: vpn, session: session, pairing: pairing)
             }
         }
     }
 
     private func buildRoadRoute() {
+        guard !connect.cellularHandoffInProgress else {
+            isRouting = false
+            return
+        }
         guard let start = routeStart ?? session.simulated ?? session.pin,
               let end = routeEnd else {
             session.lastError = "Set a route start and end."

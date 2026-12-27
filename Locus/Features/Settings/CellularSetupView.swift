@@ -16,21 +16,22 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cellular Connect")
                             .font(.title.weight(.bold))
-                        Text("Import the unified Locus Cellular Connect Shortcut. Locus sends phase1, restore_cellular, or restore_vpn as Shortcut Input and waits for locus://connect?stage=blinked / stage=done.")
+                        Text("Import the unified Locus Cellular Connect Shortcut from this build. Its waits are 2 seconds. Locus sends phase1, phase1_keep_vpn, restore_cellular, or restore_vpn and waits for locus://connect?stage=blinked / stage=done.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
-                        shareButton("Locus Cellular Connect", file: "Locus-Cellular-Connect.shortcut")
+                        shareButton("Locus Cellular Connect", file: "Locus Cellular Connect.shortcut")
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        step(1, "phase1 / phase1_keep_vpn", "Cellular Data Off → optional localdevvpn://enable → locus://connect?stage=blinked. OpenWrt keeps the WireGuard tunnel.")
-                        step(2, "Locus", "Retries 10.7.0.1:49152 and the DVT handshake")
-                        step(3, "restore_cellular or restore_vpn", "Turns Cellular Data back on; restore_vpn also reconnects your WireGuard profile")
-                        step(4, "stage=done", "Locus marks the session idle")
+                        step(1, "phase1 / phase1_keep_vpn", "phase1 turns td-home On Demand off and disconnects it, then Cellular Data Off → localdevvpn://enable → locus://connect?stage=blinked. phase1_keep_vpn keeps OpenWrt.")
+                        step(2, "Locus", "Waits until LocalDevVPN is connected, then connects the developer tunnel and sets the selected location.")
+                        step(3, "Cellular Data", "If the tunnel is still asleep, Locus turns Cellular Data back on once and keeps LocalDevVPN connected while it retries.")
+                        step(4, "restore_vpn", "After the location is set, Locus disconnects LocalDevVPN and turns td-home On Demand back on. The simulated location stays active.")
+                        step(5, "Failure", "If a step fails, Locus restores the network, shows which step failed, and stops.")
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +40,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On import, pick your OpenWrt WireGuard profile once. If OpenWrt already reflects 10.7.0.1, Locus keeps that VPN and only blinks Cellular Data. Enable Restore Previous VPN if a handoff had to drop WireGuard.")
+                        Text("The bundled Shortcut already selects td-home. On restore_vpn, the first VPN action turns On Demand off for td-home, then LocalDevVPN is disconnected, and the final Set On Demand On line is td-home. Do not use Connect for td-home: iOS disables that profile while LocalDevVPN holds the slot. Also turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i).")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
