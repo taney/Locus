@@ -1,3 +1,7 @@
+import AppleArchive
+import CryptoKit
+import Security
+import System
 import XCTest
 @testable import Locus
 
@@ -306,9 +310,9 @@ final class CellularSelfHealTests: XCTestCase {
         for name in ["Locus-Cellular-Connect", "Locus-OpenWrt-Handoff"] {
             let url = try XCTUnwrap(bundle.url(forResource: name, withExtension: "shortcut"))
             let data = try Data(contentsOf: url)
-            let plist = try XCTUnwrap(
-                PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
-            )
+            XCTAssertTrue(data.starts(with: Data("AEA1".utf8)), "\(name) must be an AEA1 signed shortcut")
+            let workflow = try shortcutWorkflowPlist(fromSignedShortcut: url)
+            let plist = try XCTUnwrap(workflow as? [String: Any])
             let actions = try XCTUnwrap(plist["WFWorkflowActions"] as? [[String: Any]])
             let operations = actions.compactMap { action -> String? in
                 guard action["WFWorkflowActionIdentifier"] as? String == "is.workflow.actions.vpn.set" else { return nil }
@@ -638,5 +642,49 @@ final class CellularSelfHealTests: XCTestCase {
             ),
             .none
         )
+    }
+
+    private func shortcutWorkflowPlist(fromSignedShortcut url: URL) throws -> Any {
+        let encrypted = try XCTUnwrap(
+            ArchiveByteStream.fileStream(
+                path: FilePath(url.path),
+                mode: .readOnly,
+                options: [],
+                permissions: FilePermissions(rawValue: 0o644)
+            )
+        )
+        defer { try? encrypted.close() }
+
+        let context = try XCTUnwrap(ArchiveEncryptionContext(from: encrypted))
+        let authData = try XCTUnwrap(context.authData)
+        let auth = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: authData, options: [], format: nil) as? [String: Any]
+        )
+        let chain = try XCTUnwrap(auth["SigningCertificateChain"] as? [Data])
+        let leaf = try XCTUnwrap(chain.first)
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, leaf as CFData))
+        let key = try XCTUnwrap(SecCertificateCopyKey(certificate))
+        var keyError: Unmanaged<CFError>?
+        let keyData = try XCTUnwrap(SecKeyCopyExternalRepresentation(key, &keyError) as Data?)
+        try context.setSigningPublicKey(P256.Signing.PublicKey(x963Representation: keyData))
+
+        let decrypted = try XCTUnwrap(
+            ArchiveByteStream.decryptionStream(readingFrom: encrypted, encryptionContext: context)
+        )
+        defer { try? decrypted.close() }
+
+        let extractDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("locus-shortcut-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: extractDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: extractDirectory) }
+
+        let decoder = try XCTUnwrap(ArchiveStream.decodeStream(readingFrom: decrypted))
+        let extractor = try XCTUnwrap(ArchiveStream.extractStream(extractingTo: FilePath(extractDirectory.path)))
+        _ = try ArchiveStream.process(readingFrom: decoder, writingTo: extractor)
+        try extractor.close()
+        try decoder.close()
+        let workflowURL = extractDirectory.appendingPathComponent("Shortcut.wflow")
+        let workflowData = try Data(contentsOf: workflowURL)
+        return try PropertyListSerialization.propertyList(from: workflowData, options: [], format: nil)
     }
 }

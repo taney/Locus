@@ -27,9 +27,9 @@ Start Connect from Locus. Running the shortcut by hand has no Shortcut Input, so
 
 ## Signed or unsigned
 
-The committed `.shortcut` files are unsigned binary plists. The IPA workflow signs them with `shortcuts sign --mode anyone` before packaging and checks that the files inside the IPA start with `AEA1`.
+The committed `.shortcut` files are already Apple Encrypted Archives (`AEA1`). The IPA workflow keeps those signed files and checks that the files inside the IPA start with `AEA1`.
 
-iOS 15+ refuses unsigned shortcut files. Import the copy from the signed IPA. To sign a repo copy yourself:
+iOS 15+ refuses unsigned shortcut files. Import the signed copy from this folder or from the IPA. If a later edit replaces a file with an unsigned plist, sign it on a Mac that is signed into iCloud:
 
 ```bash
 shortcuts sign --mode anyone \
@@ -37,4 +37,4 @@ shortcuts sign --mode anyone \
   --output "Locus Cellular Connect.shortcut"
 ```
 
-Then AirDrop or open the signed file on the iPhone.
+Then AirDrop or open the signed file on the iPhone. GitHub-hosted runners cannot run that command, because they are not signed into iCloud.

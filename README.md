@@ -85,13 +85,7 @@ Import the signed [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-
 
 The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, choose `td-home` on the `phase1` On Demand Off / Disconnect lines, **LocalDevVPN** on the `restore_vpn` On Demand Off / Disconnect lines, and `td-home` on the final Set On Demand On line. Turn **OFF Connect On Demand** on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as `restore_vpn` disconnects it, and `td-home` cannot take the slot. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 
-**Shortcut signing:** the files committed in this repo are unsigned binary plists. The IPA workflow signs every bundled `.shortcut` with `shortcuts sign --mode anyone` before `xcodebuild`, and fails if the packaged files are not Apple Encrypted Archives (`AEA1`). iOS refuses unsigned shortcut files. Import the Shortcut from the signed IPA, or sign a repo copy on a Mac:
-
-```bash
-shortcuts sign --mode anyone \
-  --input shortcuts/Locus-Cellular-Connect.shortcut \
-  --output Locus-Cellular-Connect.shortcut
-```
+**Shortcut signing:** the files committed in [`shortcuts/`](shortcuts/) are already Apple Encrypted Archives (`AEA1`). The IPA workflow leaves those signed files alone, signs any remaining unsigned `.shortcut` with `shortcuts sign --mode anyone`, and fails if a packaged file is not `AEA1`. GitHub-hosted runners are not signed into iCloud, so `shortcuts sign` cannot create a new signature there. iOS refuses unsigned shortcut files. Import the signed Shortcut from the repo or from the build 15 IPA.
 
 See [`shortcuts/README.md`](shortcuts/README.md).
 
@@ -180,7 +174,7 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 
 ### 1.1.6 (15)
 
-- The IPA build signs both bundled Shortcuts with `shortcuts sign --mode anyone` before packaging, and rejects the IPA if either file inside it is still an unsigned `bplist00` or XML plist. Manual IPA dispatches default to the `xcode-27` runner.
+- The committed Shortcuts are `AEA1`-signed. The IPA build keeps those signed files, signs any unsigned `.shortcut` only when the runner can reach iCloud, and rejects the IPA if either packaged file is still an unsigned `bplist00` or XML plist. Manual IPA dispatches default to the `xcode-27` runner.
 - `phase1` turns `td-home` On Demand off and disconnects it before LocalDevVPN starts, so the two VPNs do not fight for the slot.
 - `restore_vpn` turns LocalDevVPN On Demand off, disconnects it, waits 6s, then sets `td-home` On Demand On. It does not call Connect, which fails with `NEVPNErrorDomain` error 2 after LocalDevVPN has disabled that configuration.
 - A failed cellular Connect stops after `restore_vpn`. Locus clears **Switching networks…** and does not launch `phase1` again until the user taps Connect.
