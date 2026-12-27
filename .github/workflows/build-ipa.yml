@@ -30,6 +30,31 @@ jobs:
           xcodebuild -version | grep -q "Xcode 27.1" || { echo "Expected Xcode 27.1"; exit 1; }
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Sign bundled Shortcuts
+        run: |
+          set -euo pipefail
+          echo "shortcuts: $(command -v shortcuts)"
+          shortcuts sign --help || true
+          shopt -s nullglob
+          files=(shortcuts/*.shortcut)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No .shortcut files found"
+            exit 1
+          fi
+          for src in "${files[@]}"; do
+            echo "Signing $src"
+            python3 -c 'import sys; from pathlib import Path; data=Path(sys.argv[1]).read_bytes()[:8]; print("unsigned magic", data)' "$src"
+            signed="${src}.signed"
+            rm -f "$signed"
+            if ! shortcuts sign --mode anyone --input "$src" --output "$signed"; then
+              echo "shortcuts sign --mode anyone failed for $src"
+              exit 1
+            fi
+            python3 -c 'import sys; from pathlib import Path; p=Path(sys.argv[1]); data=p.read_bytes(); print("signed magic", data[:8], "size", len(data));
+raise SystemExit(0 if data.startswith(b"AEA1") else f"{p} is not an Apple Encrypted Archive (AEA1)")' "$signed"
+            mv "$signed" "$src"
+          done
+
       - name: Unit tests
         run: |
           set -o pipefail
@@ -68,6 +93,19 @@ jobs:
           ls -la "$NAME"
           shasum -a 256 "$NAME"
           ls Payload/Locus.app | grep -i shortcut
+          python3 -c 'import sys, zipfile
+ipa = sys.argv[1]
+archive = zipfile.ZipFile(ipa)
+shortcuts = [name for name in archive.namelist() if name.endswith(".shortcut")]
+assert shortcuts, "IPA contains no .shortcut files"
+for name in shortcuts:
+    data = archive.read(name)
+    print(name, "magic", data[:8], "size", len(data))
+    if data.startswith(b"bplist00") or data.lstrip().startswith(b"<?xml") or data.lstrip().startswith(b"<plist"):
+        raise SystemExit(name + " is unsigned")
+    if not data.startswith(b"AEA1"):
+        raise SystemExit(name + " does not start with AEA1")
+' "$NAME"
 
       - uses: actions/upload-artifact@v4
         with:

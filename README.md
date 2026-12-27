@@ -76,16 +76,16 @@ The map screen has a single **Connect** button. The status pill shows a live bad
 
 On iOS 27.1+, briefly turning Cellular Data **off** while the loopback VPN is connected lets `remotepairingd` / DVT come up without Wi‑Fi.
 
-Import [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut). It is one Shortcut that reads Shortcut Input. **An already-imported Locus Cellular Connect Shortcut with these four inputs does not need to be edited or re-imported** — Locus 1.1.6 talks to that same Shortcut:
+Import the signed [`shortcuts/Locus-Cellular-Connect.shortcut`](shortcuts/Locus-Cellular-Connect.shortcut) from the build 15 IPA. It is one Shortcut that reads Shortcut Input. The four inputs stay the same, but build 15 `restore_vpn` also turns LocalDevVPN Connect On Demand off, so re-import this signed copy:
 
 - `phase1` or empty: Cellular Data Off → `localdevvpn://enable` → Wait 8s → `locus://connect?stage=blinked`
 - `phase1_keep_vpn`: Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (OpenWrt WireGuard stays up). Locus then immediately runs `restore_cellular` so Cellular Data is back on before the developer tunnel is retried.
 - `restore_cellular`: Cellular Data On → `locus://connect?stage=done`
-- `restore_vpn`: Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN.
+- `restore_vpn`: Cellular Data On → Set VPN **Set On Demand** Off → Set VPN **Disconnect** → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Connect the WireGuard profile chosen on import → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN.
 
-The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
+The bundled file uses `localdevvpn://enable?scheme=shortcuts` so LocalDevVPN returns to Shortcuts. [`shortcuts/Locus-OpenWrt-Handoff.shortcut`](shortcuts/Locus-OpenWrt-Handoff.shortcut) is the same unified workflow, kept so older links still import. After importing a new copy, choose **LocalDevVPN** on the **Set On Demand** and **Disconnect** lines, and choose your WireGuard profile on **Connect to VPN**. Turn **OFF Connect On Demand** on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as `restore_vpn` disconnects it, and `td-home` cannot take the slot. If iOS 27 shows **Shortcut Input** on an **If** line, set its type to **Text**.
 
-**Shortcut signing:** the files in this repo are **unsigned** binary plists. `shortcuts sign --mode anyone` needs an iCloud login, which this build environment does not have. iOS 15+ usually refuses unsigned `.shortcut` files. Sign them on a Mac that is signed into iCloud, then AirDrop the signed file:
+**Shortcut signing:** the files committed in this repo are unsigned binary plists. The IPA workflow signs every bundled `.shortcut` with `shortcuts sign --mode anyone` before `xcodebuild`, and fails if the packaged files are not Apple Encrypted Archives (`AEA1`). iOS refuses unsigned shortcut files. Import the Shortcut from the signed IPA, or sign a repo copy on a Mac:
 
 ```bash
 shortcuts sign --mode anyone \
@@ -105,7 +105,7 @@ See [SETUP.md](SETUP.md) for full steps.
 
 Bundle ID: `co.taney.locus`  
 Tunnel bundle ID: `co.taney.locus.tunnel`  
-Version: **1.1.6** (build **13**)
+Version: **1.1.6** (build **15**)
 
 Sideload with Feather, SideStore, AltStore, Sideloadly, or LiveContainer. The built-in VPN needs a signing identity that can carry the Network Extension entitlement (typically a paid Apple Developer account). Free / personal-team sideloads should switch Settings → Tunnel to **External VPN** and use LocalDevVPN or AmneziaWG.
 
@@ -177,6 +177,18 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 ```
 
 ## Changelog
+
+### 1.1.6 (15)
+
+- The IPA build signs both bundled Shortcuts with `shortcuts sign --mode anyone` before packaging, and rejects the IPA if either file inside it is still an unsigned `bplist00` or XML plist.
+- `restore_vpn` now turns LocalDevVPN **Connect On Demand** off and disconnects LocalDevVPN before the 6s wait and WireGuard reconnect. Turn that setting off in iOS Settings → VPN → LocalDevVPN (i) as well: if it stays on, iOS reconnects LocalDevVPN and `td-home` cannot take over.
+- After LocalDevVPN was used and `td-home` was up, Stop still sends `restore_vpn`. That pending restore now survives an app relaunch, so WireGuard is put back even if Locus was killed while spoofing.
+
+### 1.1.6 (14)
+
+- Bundled `restore_vpn` waits 6s after `localdevvpn://disable?scheme=shortcuts` before reconnecting the WireGuard profile.
+- If the restore Shortcut stops before `stage=done`, returning to Locus retries the restore or finishes from the live network.
+- While Cellular Data is off during the handoff, the map is replaced so MapKit does not raise **Cellular Data is Turned Off**.
 
 ### 1.1.6 (13)
 

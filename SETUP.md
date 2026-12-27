@@ -51,7 +51,7 @@ Advanced VPN mode stays in **Settings → Tunnel**. Default peer IP is `10.7.0.1
 
 ## 4. Import the Cellular Shortcut
 
-The files in [`shortcuts/`](shortcuts/) are **unsigned**. Sign on a Mac with iCloud, then import:
+The files committed in [`shortcuts/`](shortcuts/) are unsigned. The IPA build signs them before packaging. To sign a repo copy yourself, then import:
 
 ```bash
 shortcuts sign --mode anyone \
@@ -59,7 +59,7 @@ shortcuts sign --mode anyone \
   --output Locus-Cellular-Connect.shortcut
 ```
 
-Import **Locus Cellular Connect**. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. If that Shortcut is already imported with those four inputs, leave it in place — Locus 1.1.6 does not require a re-import. On a fresh import, pick your OpenWrt WireGuard profile if you use one. Settings → **Cellular Setup** can share the bundled file.
+Import the signed **Locus Cellular Connect** from the build 15 IPA. It handles `phase1`, `phase1_keep_vpn`, `restore_cellular`, and `restore_vpn`. Re-import this copy so `restore_vpn` can turn LocalDevVPN Connect On Demand off and disconnect it before reconnecting WireGuard. On import, choose **LocalDevVPN** on the Set On Demand and Disconnect lines, and choose your OpenWrt WireGuard profile on Connect to VPN. Then open iOS **Settings → VPN → LocalDevVPN (i)** and turn **OFF Connect On Demand**. If that stays on, iOS reconnects LocalDevVPN immediately and `td-home` cannot take over. Settings → **Cellular Setup** can share the bundled file.
 
 If Cellular Data is left off after a failed blink or a force-kill, reopen Locus. Auto-heal restores Cellular Data. You can also tap the status pill or Settings → **Restart / Heal Connection**.
 

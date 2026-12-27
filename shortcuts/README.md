@@ -11,7 +11,7 @@ Locus passes Shortcut Input:
 | `phase1` or empty | Cellular Data Off → `localdevvpn://enable?scheme=shortcuts` → Wait 8s → `locus://connect?stage=blinked`. The longer wait gives LocalDevVPN time to finish connecting before Shortcuts returns to Locus. Locus then waits specifically for the on-device LocalDevVPN tunnel before it decides the blink failed. An already-imported Shortcut that still opens `localdevvpn://enable` remains compatible. |
 | `phase1_keep_vpn` | Cellular Data Off → Wait 2s → `locus://connect?stage=blinked` (keeps OpenWrt WireGuard, including when the badge is `Cellular • VPN`). Locus then runs `restore_cellular` so Cellular Data is back on before it retries the developer tunnel. |
 | `restore_cellular` | Cellular Data On → `locus://connect?stage=done` |
-| `restore_vpn` | Cellular Data On → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Connect the WireGuard profile selected in the shortcut → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN. |
+| `restore_vpn` | Cellular Data On → Set VPN **Set On Demand** Off → Set VPN **Disconnect** → `localdevvpn://disable?scheme=shortcuts` → Wait 6s → Connect the WireGuard profile selected in the shortcut → `locus://connect?stage=done`. Locus sends this only after it started LocalDevVPN. On the Set On Demand and Disconnect lines, choose **LocalDevVPN**. |
 | any other input | Cellular Data On → `locus://connect?stage=done`. Does **not** open LocalDevVPN. |
 
 Locus 1.1.6 keeps these four inputs. If **Locus Cellular Connect** is already imported, you do not need to edit or re-import it.
@@ -19,16 +19,17 @@ Locus 1.1.6 keeps these four inputs. If **Locus Cellular Connect** is already im
 ## After importing
 
 1. Keep the imported name **Locus Cellular Connect**.
-2. Tap the empty **VPN** slot on the **Connect to VPN** line and choose your WireGuard profile.
-3. If iOS 27 shows **Shortcut Input** on an **If** line instead of the expected text, set **Shortcut Input** type to **Text**. The three **If** values, top to bottom, are `restore_cellular`, `restore_vpn`, and `phase1_keep_vpn`.
+2. Tap the empty **VPN** slots on **Set On Demand** and **Disconnect** and choose **LocalDevVPN**. Tap the empty **VPN** slot on **Connect to VPN** and choose your WireGuard profile.
+3. In iOS **Settings → VPN → LocalDevVPN (i)**, turn **OFF Connect On Demand**. If it stays on, iOS reconnects LocalDevVPN immediately after `restore_vpn` disconnects it, and `td-home` cannot take over.
+4. If iOS 27 shows **Shortcut Input** on an **If** line instead of the expected text, set **Shortcut Input** type to **Text**. The three **If** values, top to bottom, are `restore_cellular`, `restore_vpn`, and `phase1_keep_vpn`.
 
 Start Connect from Locus. Running the shortcut by hand has no Shortcut Input, so it takes the `phase1` path and turns Cellular Data off.
 
 ## Signed or unsigned
 
-This build environment has no iCloud / Apple ID session, so `shortcuts sign --mode anyone` cannot sign the file here. The committed `.shortcut` files are **unsigned binary plists**.
+The committed `.shortcut` files are unsigned binary plists. The IPA workflow signs them with `shortcuts sign --mode anyone` before packaging and checks that the files inside the IPA start with `AEA1`.
 
-iOS 15+ normally refuses unsigned shortcut files. Sign on a Mac that is signed into iCloud:
+iOS 15+ refuses unsigned shortcut files. Import the copy from the signed IPA. To sign a repo copy yourself:
 
 ```bash
 shortcuts sign --mode anyone \

@@ -30,7 +30,7 @@ struct CellularSetupView: View {
                         step(1, "phase1 / phase1_keep_vpn", "Cellular Data Off → optional localdevvpn://enable → locus://connect?stage=blinked. OpenWrt keeps the WireGuard tunnel.")
                         step(2, "OpenWrt restore", "If this blink kept OpenWrt, Locus immediately runs restore_cellular so Cellular Data is back on before the daemon retry.")
                         step(3, "Locus", "Waits for LocalDevVPN only when this blink started it, then retries 10.7.0.1:49152 and the DVT handshake")
-                        step(4, "restore_cellular or restore_vpn", "Turns Cellular Data back on. restore_vpn runs only after LocalDevVPN was started, and reconnects your WireGuard profile.")
+                        step(4, "restore_cellular or restore_vpn", "Turns Cellular Data back on. restore_vpn turns LocalDevVPN Connect On Demand off, disconnects it, waits 6s, and reconnects your WireGuard profile.")
                         step(5, "stage=done", "Locus waits for the live loopback path and retries the developer tunnel before reporting a failure.")
                     }
                     .padding(18)
@@ -40,7 +40,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On a fresh import, pick your OpenWrt WireGuard profile once. If OpenWrt already reflects 10.7.0.1, Locus keeps that VPN, blinks Cellular Data, then restores Cellular Data with restore_cellular. restore_vpn is used only when Locus started LocalDevVPN and needs to put WireGuard back.")
+                        Text("On a fresh import, pick LocalDevVPN on the Set On Demand and Disconnect lines, and pick your OpenWrt WireGuard profile on Connect to VPN. Turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i). If that stays on, iOS reconnects LocalDevVPN as soon as restore_vpn disconnects it, and td-home cannot take the VPN slot.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }

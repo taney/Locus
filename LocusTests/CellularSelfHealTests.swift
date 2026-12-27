@@ -301,6 +301,37 @@ final class CellularSelfHealTests: XCTestCase {
         XCTAssertEqual(phase, .idle)
     }
 
+    func testBundledRestoreVPNTurnsOffLocalDevVPNOnDemand() throws {
+        let bundle = Bundle(for: SmartConnectController.self)
+        for name in ["Locus-Cellular-Connect", "Locus-OpenWrt-Handoff"] {
+            let url = try XCTUnwrap(bundle.url(forResource: name, withExtension: "shortcut"))
+            let data = try Data(contentsOf: url)
+            let plist = try XCTUnwrap(
+                PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+            )
+            let actions = try XCTUnwrap(plist["WFWorkflowActions"] as? [[String: Any]])
+            let operations = actions.compactMap { action -> String? in
+                guard action["WFWorkflowActionIdentifier"] as? String == "is.workflow.actions.vpn.set" else { return nil }
+                let params = action["WFWorkflowActionParameters"] as? [String: Any]
+                return params?["WFVPNOperation"] as? String
+            }
+            XCTAssertEqual(operations, ["Set On Demand", "Disconnect", "Connect"], name)
+            let onDemand = try XCTUnwrap(actions.first {
+                ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFVPNOperation"] as? String == "Set On Demand"
+            })
+            let params = try XCTUnwrap(onDemand["WFWorkflowActionParameters"] as? [String: Any])
+            XCTAssertEqual(params["WFOnDemandValue"] as? Bool, false, name)
+            let disableIndex = try XCTUnwrap(actions.firstIndex {
+                ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFInput"] as? String
+                    == "localdevvpn://disable?scheme=shortcuts"
+            })
+            let disconnectIndex = try XCTUnwrap(actions.firstIndex {
+                ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFVPNOperation"] as? String == "Disconnect"
+            })
+            XCTAssertLessThan(disconnectIndex, disableIndex, name)
+        }
+    }
+
     func testExistingShortcutInputsStayCompatible() {
         XCTAssertEqual(CellularConnectMachine.phase1Input, "phase1")
         XCTAssertEqual(CellularConnectMachine.phase1KeepVPNInput, "phase1_keep_vpn")

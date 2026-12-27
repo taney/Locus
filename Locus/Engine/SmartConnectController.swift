@@ -34,7 +34,8 @@ final class SmartConnectController: ObservableObject {
     private var healInFlight = false
     private var didAutoReblinkAfterRestore = false
     private var keepVPNBlinkFailed = false
-    private var pendingRemoteVPNRestore = false
+    private var pendingRemoteVPNRestore = UserDefaults.standard.bool(forKey: SmartConnectController.pendingRemoteVPNRestoreKey)
+    private static let pendingRemoteVPNRestoreKey = "locus.pendingRemoteVPNRestore"
     private var pathCancellable: AnyCancellable?
     private var activeSession: BootstrapSession?
     /// Set when the daemon retry failed, so `stage=done` can keep Needs Heal after Cellular Data is restored.
@@ -563,7 +564,7 @@ final class SmartConnectController: ObservableObject {
         let preserveLocalDevVPN = (session.launchedLocalDevVPN == true || LocalDevVPN.isConnected)
             && (boundSession?.pin != nil || boundSession?.simulated != nil || boundSession?.status == .active)
         if preserveLocalDevVPN, ConnectionJournal.remoteVPNWasUp(session.initialSnapshot) {
-            pendingRemoteVPNRestore = true
+            setPendingRemoteVPNRestore(true)
         }
         let action = ConnectionJournal.restoreActionAfterBlink(
             for: session,
@@ -848,11 +849,15 @@ final class SmartConnectController: ObservableObject {
     /// developer tunnel would stay alive while spoofing.
     func restoreRemoteVPNAfterStop() {
         guard pendingRemoteVPNRestore else { return }
-        pendingRemoteVPNRestore = false
         stopRestoreLaunchedAt = Date()
         stopRestoreRetried = false
         launchShortcut(input: RestoreAction.restoreVPN.rawValue)
         statusMessage = "Restoring previous VPN…"
+    }
+
+    private func setPendingRemoteVPNRestore(_ pending: Bool) {
+        pendingRemoteVPNRestore = pending
+        UserDefaults.standard.set(pending, forKey: Self.pendingRemoteVPNRestoreKey)
     }
 
     /// The restore Shortcut stopped before `locus://connect?stage=done`, for example
@@ -881,7 +886,7 @@ final class SmartConnectController: ObservableObject {
             let input = current.restoreShortcutInput
                 ?? (ConnectionJournal.cellularIsOff(snapshot) ? RestoreAction.restoreCellular.rawValue : RestoreAction.restoreVPN.rawValue)
             statusMessage = input == RestoreAction.restoreVPN.rawValue
-                ? "Previous VPN did not reconnect. Retrying restore…"
+                ? "Previous VPN did not reconnect. Turn off Connect On Demand on LocalDevVPN in Settings → VPN, then retry restore…"
                 : "Cellular Data is still off. Restoring network…"
             launchShortcut(input: input)
             armRestoreWatchdog()
@@ -900,6 +905,7 @@ final class SmartConnectController: ObservableObject {
         await refreshLoopback(vpn: vpn)
         if snapshot.vpnKind == .remoteLoopback || snapshot.vpnKind == .vpnNoLoopback {
             stopRestoreLaunchedAt = nil
+            setPendingRemoteVPNRestore(false)
             return
         }
         guard Date().timeIntervalSince(launched) >= ConnectionJournal.restoreForegroundGrace else { return }
@@ -909,7 +915,7 @@ final class SmartConnectController: ObservableObject {
         }
         stopRestoreRetried = true
         stopRestoreLaunchedAt = Date()
-        statusMessage = "Previous VPN did not reconnect. Retrying restore…"
+        statusMessage = "Previous VPN did not reconnect. Turn off Connect On Demand on LocalDevVPN in Settings → VPN, then retry restore…"
         launchShortcut(input: RestoreAction.restoreVPN.rawValue)
     }
 
