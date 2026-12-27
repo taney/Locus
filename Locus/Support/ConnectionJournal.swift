@@ -70,10 +70,10 @@ enum ConnectionJournal {
     static let defaultsKey = "locus.bootstrapSession"
     static let stallTimeout: TimeInterval = 25
     static let staleTimeout: TimeInterval = 90
-    /// `phase1` waits 8s for LocalDevVPN; keep slack for Shortcuts hops and VPN switching.
+    /// `phase1` waits 2s for LocalDevVPN; keep slack for Shortcuts hops and VPN switching.
     static let blinkCallbackTimeout: TimeInterval = 28
-    /// `restore_vpn` waits 6s after disabling LocalDevVPN, then reconnects WireGuard.
-    /// Older imported Shortcuts still wait 3s, so the timeout covers both.
+    /// `restore_vpn` waits 2s after disabling LocalDevVPN, then reconnects WireGuard.
+    /// Older imported Shortcuts may wait longer, so the timeout still covers those.
     static let restoreCallbackTimeout: TimeInterval = 22
     /// Foreground return during `awaitingRestore` waits this long before deciding the
     /// restore Shortcut stopped (for example `NEVPNErrorDomain error 2`).

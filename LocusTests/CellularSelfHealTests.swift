@@ -390,7 +390,39 @@ final class CellularSelfHealTests: XCTestCase {
                 ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFVPNOperation"] as? String == "Disconnect"
             })
             XCTAssertLessThan(disconnectIndex, disableIndex, name)
+
+            let delays = actions.compactMap { action -> Double? in
+                guard action["WFWorkflowActionIdentifier"] as? String == "is.workflow.actions.delay" else { return nil }
+                let params = action["WFWorkflowActionParameters"] as? [String: Any]
+                if let value = params?["WFDelayTime"] as? Double { return value }
+                if let value = params?["WFDelayTime"] as? Int { return Double(value) }
+                return nil
+            }
+            XCTAssertFalse(delays.isEmpty, name)
+            XCTAssertTrue(delays.allSatisfy { $0 == 2 }, "\(name) delays: \(delays)")
+
+            let restoreVPNIndex = try XCTUnwrap(actions.firstIndex {
+                ($0["WFWorkflowActionParameters"] as? [String: Any])?["WFCondition"] != nil
+                    && String(describing: $0["WFWorkflowActionParameters"] ?? "").contains("restore_vpn")
+            }, name)
+            let restoreVPNActions = actions.suffix(from: restoreVPNIndex)
+            let firstRestoreVPN = try XCTUnwrap(restoreVPNActions.first {
+                $0["WFWorkflowActionIdentifier"] as? String == "is.workflow.actions.vpn.set"
+            }, name)
+            let firstParams = try XCTUnwrap(firstRestoreVPN["WFWorkflowActionParameters"] as? [String: Any], name)
+            XCTAssertEqual(firstParams["WFVPNOperation"] as? String, "Set On Demand", name)
+            XCTAssertEqual(firstParams["WFOnDemandValue"] as? Bool, false, name)
+            let vpnName = String(describing: firstParams["WFVPN"] ?? firstParams)
+            XCTAssertTrue(vpnName.contains("td-home"), "\(name) restore_vpn first VPN action: \(vpnName)")
         }
+
+        let cellular = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "Locus Cellular Connect", withExtension: "shortcut")))
+        let handoff = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "Locus OpenWrt Handoff", withExtension: "shortcut")))
+        XCTAssertEqual(cellular, handoff)
+        XCTAssertEqual(
+            SHA256.hash(data: cellular).map { String(format: "%02x", $0) }.joined(),
+            "601abfc63e8aec9a58f0b7ae17027fb01796a4161c9bc4939d2c6a00847b063f"
+        )
     }
 
     func testFailedRestoreDoesNotAutoRestartPhase1OrKeepHandoffOverlay() {

@@ -16,7 +16,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cellular Connect")
                             .font(.title.weight(.bold))
-                        Text("Import the unified Locus Cellular Connect Shortcut. Locus sends phase1, phase1_keep_vpn, restore_cellular, or restore_vpn and waits for locus://connect?stage=blinked / stage=done. An already-imported Shortcut with those four inputs does not need to be replaced.")
+                        Text("Import the unified Locus Cellular Connect Shortcut from this build. Its waits are 2 seconds. Locus sends phase1, phase1_keep_vpn, restore_cellular, or restore_vpn and waits for locus://connect?stage=blinked / stage=done.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -40,7 +40,7 @@ struct CellularSetupView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("OpenWrt / previous VPN")
                             .font(.headline)
-                        Text("On a fresh import, pick td-home on the phase1 Set On Demand Off and Disconnect lines. On restore_vpn, pick LocalDevVPN for Set On Demand Off and Disconnect, then pick td-home for the final Set On Demand On. Do not use Connect for td-home: iOS disables that profile while LocalDevVPN holds the slot. Also turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i).")
+                        Text("The bundled Shortcut already selects td-home. On restore_vpn, the first VPN action turns On Demand off for td-home, then LocalDevVPN is disconnected, and the final Set On Demand On line is td-home. Do not use Connect for td-home: iOS disables that profile while LocalDevVPN holds the slot. Also turn OFF Connect On Demand on LocalDevVPN in iOS Settings → VPN → LocalDevVPN (i).")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
