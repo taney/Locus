@@ -224,7 +224,7 @@ final class CellularSelfHealTests: XCTestCase {
 
     func testWatchdogFinishesRestoreLocallyWhenNetworkAlreadyBack() {
         var session = openWrtSession(phase: .awaitingRestore)
-        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-24)
         XCTAssertEqual(
             ConnectionJournal.watchdogAction(
                 session: session,
@@ -236,7 +236,7 @@ final class CellularSelfHealTests: XCTestCase {
 
     func testWatchdogRestoresCellularWhenRestoreCallbackNeverArrivesAndRadioIsOff() {
         var session = openWrtSession(phase: .awaitingRestore)
-        session.awaitingCallbackSince = Date().addingTimeInterval(-20)
+        session.awaitingCallbackSince = Date().addingTimeInterval(-24)
         XCTAssertEqual(
             ConnectionJournal.watchdogAction(
                 session: session,
