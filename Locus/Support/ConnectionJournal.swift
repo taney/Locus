@@ -27,6 +27,8 @@ struct BootstrapSession: Codable, Equatable, Sendable {
     var restoreShortcutInput: String? = nil
     /// How many times Locus re-ran the restore Shortcut because `stage=done` never arrived.
     var restoreRetryCount: Int? = nil
+    /// Location was already injected. `stage=done` must keep that spoof and not retry the daemon.
+    var locationSetBeforeRestore: Bool? = nil
 }
 
 enum RestoreAction: String, Equatable, Sendable {
@@ -151,25 +153,29 @@ enum ConnectionJournal {
     /// Restore to run once the daemon retry finishes, whether it connected or timed out.
     /// A failed blink must still turn Cellular Data back on.
     ///
-    /// `restore_vpn` disables LocalDevVPN and reconnects WireGuard, which drops
-    /// an active developer tunnel. While spoofing, keep LocalDevVPN and only
-    /// turn Cellular Data back on. Restore `td-home` later on Stop.
+    /// LocalDevVPN stays up only long enough to inject the location. After that,
+    /// `restore_vpn` disconnects it and puts `td-home` back. `locationd` keeps
+    /// the simulated coordinate after the developer tunnel closes.
     static func restoreActionAfterBlink(
         for session: BootstrapSession,
         daemonConnected: Bool,
-        localDevVPNActive: Bool = false,
-        preserveLocalDevVPNForSpoof: Bool = false
+        locationSet: Bool = false
     ) -> RestoreAction {
-        _ = localDevVPNActive
-        _ = preserveLocalDevVPNForSpoof
-        // LocalDevVPN has to stay up while the developer tunnel is in use.
-        // Restoring `td-home` immediately drops that tunnel and starts the
-        // handoff over. Put WireGuard back only after a failed attempt, or later
-        // when the user taps Stop.
         if session.launchedLocalDevVPN == true {
-            return daemonConnected ? .restoreCellular : .restoreVPN
+            if !daemonConnected || locationSet {
+                return .restoreVPN
+            }
+            return .restoreCellular
         }
         return restoreAction(for: session.initialSnapshot, afterCellularBlink: true)
+    }
+
+    /// After a successful teleport, put `td-home` back if this session used LocalDevVPN.
+    static func shouldRestoreRemoteVPNAfterLocation(
+        launchedLocalDevVPN: Bool,
+        simulationActive: Bool
+    ) -> Bool {
+        simulationActive && launchedLocalDevVPN
     }
 
     /// A Shortcuts / widget launch has no journal. Empty Shortcut Input takes the

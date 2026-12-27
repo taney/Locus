@@ -36,16 +36,13 @@ final class SmartConnectController: ObservableObject {
     /// launch `phase1` again. A manual Connect clears it.
     private var lastCellularAttemptFailed = false
     private var keepVPNBlinkFailed = false
-    private var pendingRemoteVPNRestore = UserDefaults.standard.bool(forKey: SmartConnectController.pendingRemoteVPNRestoreKey)
-    private static let pendingRemoteVPNRestoreKey = "locus.pendingRemoteVPNRestore"
+    /// LocalDevVPN is still holding the slot until a location is set.
+    private var needsRemoteVPNRestore = false
     private var pathCancellable: AnyCancellable?
     private var activeSession: BootstrapSession?
     /// Set when the daemon retry failed, so `stage=done` can keep Needs Heal after Cellular Data is restored.
     private var tunnelFailedBeforeRestore = false
     private var shortcutLaunchedAt: Date?
-    /// Set when Stop relaunches `restore_vpn` to put `td-home` back. That path has no journal.
-    private var stopRestoreLaunchedAt: Date?
-    private var stopRestoreRetried = false
     private var watchdogTask: Task<Void, Never>?
     private let launchID = ProcessLaunch.rotate()
     private weak var boundVPN: LoopbackVPNController?
@@ -301,6 +298,7 @@ final class SmartConnectController: ObservableObject {
             machine.reset()
             clearJournal()
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            await restoreRemoteVPNAfterLocationIfNeeded(session: session)
         case .startVPNOnly:
             await startVPNOnly(vpn: vpn, session: session, pairing: pairing)
         case .runCellularShortcut:
@@ -332,8 +330,9 @@ final class SmartConnectController: ObservableObject {
         return true
     }
 
-    /// Selecting a search result or tapping Teleport must actually run
-    /// `SimulateLocation`. If the daemon is asleep, Connect / heal first.
+    /// Selecting a search result or tapping Teleport is an explicit start.
+    /// If the daemon is asleep, run the same one-shot Connect flow, then set
+    /// the location. Map panning does not call this.
     func teleportOrConnect(
         vpn: LoopbackVPNController,
         session: SpoofSession,
@@ -344,21 +343,16 @@ final class SmartConnectController: ObservableObject {
             session.lastError = "Tap the map to drop a pin first."
             return
         }
+        if isConnecting || (ConnectionJournal.load().map(ConnectionJournal.isUnfinished) ?? false) {
+            statusMessage = "Cellular connect is already running. Waiting for the Shortcut to finish…"
+            return
+        }
         await refreshLoopback(vpn: vpn)
         if loopbackReady {
             await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
             return
         }
-        statusMessage = "Tap Connect before teleporting. Search and map movement do not start the cellular handoff."
-        session.lastError = statusMessage
-        let shortcutInFlight = ConnectionJournal.load().map(ConnectionJournal.isUnfinished) ?? false
-        if TeleportHandshakePolicy.shouldTeleportAfterConnectReturns(
-            daemonReady: loopbackReady,
-            shortcutInFlight: shortcutInFlight,
-            simulationActive: session.status == .active
-        ) {
-            await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
-        }
+        await connect(vpn: vpn, session: session, pairing: pairing, userInitiated: true)
     }
 
     func handleBecameActive(session: SpoofSession, pairing: PairingStore, vpn: LoopbackVPNController) {
@@ -372,7 +366,6 @@ final class SmartConnectController: ObservableObject {
                 await recoverInterruptedRestoreIfNeeded(stored, session: session, pairing: pairing, vpn: vpn)
                 return
             }
-            await retryStopVPNRestoreIfNeeded(vpn: vpn)
             guard ConnectionJournal.shouldSynthesizeBlinkedOnBecameActive(
                 machineArmed: machine.isArmed,
                 session: ConnectionJournal.load() ?? activeSession,
@@ -459,15 +452,16 @@ final class SmartConnectController: ObservableObject {
             }
             let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
             // The Shortcut turned Cellular Data off for this blink. Restore it
-            // (and the previous VPN when appropriate) whether the daemon came up
-            // or the retry timed out — never leave the phone offline.
+            // whether the daemon came up or the retry timed out. If a location
+            // is already set, restore `td-home` in that same step.
             if var stored = ConnectionJournal.load() ?? stored {
                 if connected {
                     stored.phase = BootstrapStageMachine.reduce(phase: stored.phase, event: .daemonConnected)
                 } else {
                     stored.phase = .failed
                 }
-                stored.pendingDaemonRetryAfterRestore = true
+                stored.pendingDaemonRetryAfterRestore = stored.launchedLocalDevVPN != true
+                stored.locationSetBeforeRestore = session.status == .active
                 ConnectionJournal.save(stored)
                 activeSession = stored
                 journalPhase = stored.phase
@@ -475,10 +469,14 @@ final class SmartConnectController: ObservableObject {
                 if !connected {
                     needsHeal = true
                 }
-                await runRestore(for: stored, daemonConnected: connected)
+                await runRestore(
+                    for: stored,
+                    daemonConnected: connected,
+                    locationSet: session.status == .active
+                )
             } else if !connected {
                 needsHeal = true
-                statusMessage = "Developer tunnel did not come up. Tap the status pill to heal."
+                statusMessage = "Developer tunnel did not come up. Tap Connect to try again."
             }
             return
         }
@@ -487,8 +485,8 @@ final class SmartConnectController: ObservableObject {
         await finishHandshake(session: session, pairing: pairing, requireArmed: false)
     }
 
-    /// After Cellular Data / VPN is restored, wait for the live loopback path
-    /// and retry the developer tunnel before surfacing a socket error.
+    /// After Cellular Data or `td-home` is restored, finish the one-shot flow.
+    /// A location that is already set stays in `locationd`; do not reconnect.
     private func handleRestoreDone(
         session: SpoofSession,
         pairing: PairingStore,
@@ -498,46 +496,57 @@ final class SmartConnectController: ObservableObject {
         let stored = ConnectionJournal.load() ?? activeSession
         let failedBlink = tunnelFailedBeforeRestore || stored?.phase == .failed
         let shouldRetry = stored?.pendingDaemonRetryAfterRestore == true && !failedBlink
+        let locationAlreadySet = stored?.locationSetBeforeRestore == true || session.status == .active
         tunnelFailedBeforeRestore = false
 
         if failedBlink {
             clearJournal()
             needsHeal = true
             lastCellularAttemptFailed = true
+            needsRemoteVPNRestore = false
             statusMessage = "Cellular Data restored, but the developer tunnel did not come up. Tap Connect to try again."
             return
         }
 
-        await waitForLiveLoopbackPath(vpn: vpn)
-        await waitForDaemon(vpn: vpn, timeout: 8)
-
-        if shouldRetry {
-            statusMessage = "Network restored. Retrying developer tunnel…"
-            let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
+        // The location is already in `locationd`. Restoring `td-home` closes the
+        // developer tunnel; do not wait for it or start Connect again.
+        if locationAlreadySet {
             clearJournal()
-            if connected {
-                needsHeal = false
-                await finishHandshake(session: session, pairing: pairing, requireArmed: false)
-                await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
-            } else {
-                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
-            }
+            needsHeal = false
+            needsRemoteVPNRestore = false
+            statusMessage = snapshot.badge
             return
+        }
+
+        await refreshLoopback(vpn: vpn)
+        if shouldRetry, !loopbackReady {
+            await waitForDaemon(vpn: vpn, timeout: 4)
+            let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
+            if !connected {
+                clearJournal()
+                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
+                return
+            }
         }
 
         clearJournal()
         needsHeal = false
-        await finishHandshake(session: session, pairing: pairing, requireArmed: false)
-        if !loopbackReady {
-            await waitForDaemon(vpn: vpn, timeout: 8)
-            let connected = await retryDaemon(session: session, pairing: pairing, vpn: vpn)
-            if connected {
-                await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
-            } else {
-                await recoverAfterFailedDaemonRetry(session: session, pairing: pairing, vpn: vpn)
+        if session.pin != nil || session.simulated != nil {
+            await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
+            if session.status != .active {
+                finishFailedCellularAttempt(session.lastError ?? "Could not set the location.")
+                restoreRemoteVPNAfterStop()
             }
+            return
+        }
+
+        if loopbackReady {
+            await finishHandshake(session: session, pairing: pairing, requireArmed: false)
         } else {
-            await applyPendingTeleportIfNeeded(session: session, pairing: pairing, vpn: vpn)
+            needsHeal = true
+            lastCellularAttemptFailed = true
+            statusMessage = "Developer tunnel did not come up. Tap Connect to try again."
+            restoreRemoteVPNAfterStop()
         }
     }
 
@@ -562,24 +571,13 @@ final class SmartConnectController: ObservableObject {
         return false
     }
 
-    private func waitForLiveLoopbackPath(vpn: LoopbackVPNController, timeout: TimeInterval = 12) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            await refreshLoopback(vpn: vpn)
-            if loopbackReady || loopbackPathReady {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-        }
-    }
-
     private func retryDaemon(
         session: SpoofSession,
         pairing: PairingStore,
         vpn: LoopbackVPNController
     ) async -> Bool {
         statusMessage = "Connecting developer tunnel…"
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(8)
         var delay: UInt64 = 300_000_000
         while Date() < deadline {
             await refreshLoopback(vpn: vpn)
@@ -606,15 +604,18 @@ final class SmartConnectController: ObservableObject {
         )
     }
 
-    private func runRestore(for session: BootstrapSession, daemonConnected: Bool = true) async {
+    private func runRestore(
+        for session: BootstrapSession,
+        daemonConnected: Bool = true,
+        locationSet: Bool = false
+    ) async {
         if session.launchedLocalDevVPN == true, daemonConnected {
-            setPendingRemoteVPNRestore(true)
+            needsRemoteVPNRestore = true
         }
         var action = ConnectionJournal.restoreActionAfterBlink(
             for: session,
             daemonConnected: daemonConnected,
-            localDevVPNActive: LocalDevVPN.isConnected,
-            preserveLocalDevVPNForSpoof: false
+            locationSet: locationSet
         )
         // Cellular already came back while Locus was waiting. Do not open
         // Shortcuts again just to turn Cellular Data on.
@@ -627,6 +628,7 @@ final class SmartConnectController: ObservableObject {
         stored.awaitingCallbackSince = Date()
         stored.launchID = stored.launchID ?? launchID
         stored.restoreRetryCount = 0
+        stored.locationSetBeforeRestore = locationSet
         ConnectionJournal.save(stored)
         journalPhase = .awaitingRestore
         activeSession = stored
@@ -635,6 +637,7 @@ final class SmartConnectController: ObservableObject {
         ConnectionJournal.save(stored)
         switch action {
         case .restoreVPN:
+            needsRemoteVPNRestore = false
             launchShortcut(input: RestoreAction.restoreVPN.rawValue)
             statusMessage = failed
                 ? "Developer tunnel did not come up. Restoring Cellular Data and previous VPN…"
@@ -654,6 +657,9 @@ final class SmartConnectController: ObservableObject {
                 clearJournal()
                 needsHeal = false
                 statusMessage = snapshot.badge
+                if locationSet, let boundSession {
+                    await restoreRemoteVPNAfterLocationIfNeeded(session: boundSession)
+                }
             }
             tunnelFailedBeforeRestore = false
         }
@@ -685,6 +691,7 @@ final class SmartConnectController: ObservableObject {
 
         if loopbackReady {
             await finishHandshake(session: session, pairing: pairing, requireArmed: false)
+            await restoreRemoteVPNAfterLocationIfNeeded(session: session)
         } else if path == .cellular {
             await runCellularShortcut(vpn: vpn, session: session, pairing: pairing)
         } else {
@@ -826,16 +833,6 @@ final class SmartConnectController: ObservableObject {
         }
     }
 
-    private func applyPendingTeleportIfNeeded(
-        session: SpoofSession,
-        pairing: PairingStore,
-        vpn: LoopbackVPNController
-    ) async {
-        guard session.pin != nil || session.simulated != nil else { return }
-        guard session.status != .active else { return }
-        await applyPendingTeleport(session: session, pairing: pairing, vpn: vpn)
-    }
-
     private func applyPendingTeleport(
         session: SpoofSession,
         pairing: PairingStore,
@@ -855,6 +852,7 @@ final class SmartConnectController: ObservableObject {
             needsHeal = false
             machine.handshakeSucceeded()
             statusMessage = snapshot.badge
+            await restoreRemoteVPNAfterLocationIfNeeded(session: session)
             return
         }
         let message = session.lastError ?? "Could not open the developer tunnel."
@@ -862,6 +860,7 @@ final class SmartConnectController: ObservableObject {
         needsHeal = true
         machine.handshakeFailed(message)
         finishFailedCellularAttempt(message)
+        restoreRemoteVPNAfterStop()
     }
 
     private func recoverAfterFailedDaemonRetry(
@@ -875,6 +874,7 @@ final class SmartConnectController: ObservableObject {
         let message = session.lastError
             ?? "Cellular Data restored, but the developer tunnel did not come up. Tap Connect to try again."
         finishFailedCellularAttempt(message)
+        restoreRemoteVPNAfterStop()
         if session.pin != nil || session.simulated != nil {
             session.lastError = message
         }
@@ -888,19 +888,35 @@ final class SmartConnectController: ObservableObject {
         statusMessage = message
     }
 
-    /// After Stop, put `td-home` back if this session kept LocalDevVPN so the
-    /// developer tunnel would stay alive while spoofing.
-    func restoreRemoteVPNAfterStop() {
-        guard pendingRemoteVPNRestore else { return }
-        stopRestoreLaunchedAt = Date()
-        stopRestoreRetried = false
+    /// After the location is set, disconnect LocalDevVPN and put `td-home` back.
+    /// `locationd` keeps the simulated coordinate.
+    private func restoreRemoteVPNAfterLocationIfNeeded(session: SpoofSession) async {
+        guard journalPhase != .awaitingRestore else { return }
+        guard ConnectionJournal.shouldRestoreRemoteVPNAfterLocation(
+            launchedLocalDevVPN: needsRemoteVPNRestore,
+            simulationActive: session.status == .active
+        ) else { return }
+        needsRemoteVPNRestore = false
+        var stored = ConnectionJournal.makeSession(from: snapshot, launchID: launchID)
+        stored.phase = .awaitingRestore
+        stored.launchedLocalDevVPN = true
+        stored.locationSetBeforeRestore = true
+        stored.restoreShortcutInput = RestoreAction.restoreVPN.rawValue
+        stored.awaitingCallbackSince = Date()
+        ConnectionJournal.save(stored)
+        activeSession = stored
+        journalPhase = .awaitingRestore
+        armRestoreWatchdog()
         launchShortcut(input: RestoreAction.restoreVPN.rawValue)
-        statusMessage = "Restoring previous VPN…"
+        statusMessage = "Location set. Restoring previous VPN…"
     }
 
-    private func setPendingRemoteVPNRestore(_ pending: Bool) {
-        pendingRemoteVPNRestore = pending
-        UserDefaults.standard.set(pending, forKey: Self.pendingRemoteVPNRestoreKey)
+    /// If Stop happens while LocalDevVPN is still holding the slot, put `td-home` back.
+    func restoreRemoteVPNAfterStop() {
+        guard needsRemoteVPNRestore else { return }
+        needsRemoteVPNRestore = false
+        launchShortcut(input: RestoreAction.restoreVPN.rawValue)
+        statusMessage = "Restoring previous VPN…"
     }
 
     /// The restore Shortcut stopped before `locus://connect?stage=done`, for example
@@ -936,23 +952,6 @@ final class SmartConnectController: ObservableObject {
         }
     }
 
-    /// After Stop, `restore_vpn` can fail the same way. Retry it once if `td-home`
-    /// is still down when Locus comes back to the foreground.
-    private func retryStopVPNRestoreIfNeeded(vpn: LoopbackVPNController) async {
-        guard let launched = stopRestoreLaunchedAt else { return }
-        await refreshLoopback(vpn: vpn)
-        if snapshot.vpnKind == .remoteLoopback || snapshot.vpnKind == .vpnNoLoopback {
-            stopRestoreLaunchedAt = nil
-            setPendingRemoteVPNRestore(false)
-            return
-        }
-        guard Date().timeIntervalSince(launched) >= ConnectionJournal.restoreForegroundGrace else { return }
-        // A missed Stop restore is left for the user. Foregrounding must not
-        // open Shortcuts again.
-        stopRestoreLaunchedAt = nil
-        _ = vpn
-    }
-
     @discardableResult
     private func runWatchdogIfNeeded(
         vpn: LoopbackVPNController,
@@ -985,6 +984,7 @@ final class SmartConnectController: ObservableObject {
             if connected {
                 clearJournal()
                 needsHeal = false
+                await restoreRemoteVPNAfterLocationIfNeeded(session: session)
             } else {
                 tunnelFailedBeforeRestore = true
                 needsHeal = true

@@ -313,11 +313,14 @@ final class SpoofSession: ObservableObject {
                 pushRecent(coordinate)
             }
         case .failure(let error):
-            lastError = error.localizedDescription
             if simulated != nil {
-                status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
+                // `locationd` keeps the last simulated coordinate after the
+                // developer tunnel closes, including when `td-home` replaces
+                // LocalDevVPN. Keep the spoof active instead of flashing a drop.
+                status = .active
+                lastError = nil
             } else {
+                lastError = error.localizedDescription
                 status = .idle
             }
         }

@@ -68,8 +68,8 @@ The map screen has a single **Connect** button. The status pill shows a live bad
 
 1. **Snapshot.** Before leaving the app, Locus records Wi‑Fi (`en0`), Cellular (`pdp_ip*`), and VPN/loopback (`utun*` plus a TCP probe to `10.7.0.1:49152`) in a persisted `BootstrapSession`. A WireGuard route to `10.7.0.1` is **not** treated as a local loopback VPN, and a TCP reset is **not** treated as daemon-ready.
 2. **Connect.** If `remotepairingd` already accepts `49152`, Locus connects immediately. On Wi‑Fi with no daemon it starts the VPN only. On Cellular with no daemon it runs the unified Shortcut (`phase1`, or `phase1_keep_vpn` when OpenWrt already reflects `10.7.0.1`).
-3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. On the LocalDevVPN path, Locus retries the RemotePairing probe and DVT handshake for up to 10 seconds. On the OpenWrt keep-VPN path, Locus restores Cellular Data first, then retries after `stage=done`.
-4. **Smart revert.** The existing 4-input Shortcut stays compatible (`phase1`, `phase1_keep_vpn`, `restore_cellular`, `restore_vpn`). If this blink kept OpenWrt (`phase1_keep_vpn`, LocalDevVPN was not started), Locus runs `restore_cellular` as soon as `stage=blinked` returns, waits for the OpenWrt loopback path, then retries the developer tunnel. `restore_vpn` runs only when this session started LocalDevVPN (or LocalDevVPN is currently active) **and** a remote VPN was up. That branch is the only one that opens `localdevvpn://disable`. If nothing remote was up, Locus runs `restore_cellular` and **keeps LocalDevVPN**. The Shortcut finishes at `locus://connect?stage=done`.
+3. **Event-driven daemon.** The Shortcut returns at `locus://connect?stage=blinked`. On the LocalDevVPN path, Locus waits until LocalDevVPN is connected, then connects the developer tunnel. On the OpenWrt keep-VPN path, Locus restores Cellular Data first, then retries after `stage=done`.
+4. **Smart revert.** The existing 4-input Shortcut stays compatible (`phase1`, `phase1_keep_vpn`, `restore_cellular`, `restore_vpn`). If this blink kept OpenWrt, Locus runs `restore_cellular` and leaves that VPN up. If LocalDevVPN was started and no location is chosen yet, Locus runs `restore_cellular` and keeps LocalDevVPN only until the location is set. After the location is set, or if the attempt fails, Locus runs `restore_vpn`, which disconnects LocalDevVPN and turns `td-home` On Demand back on. The simulated location stays in `locationd`.
 5. **Auto-heal.** The journal survives a force-kill and stores a process-launch identifier. On the next launch Locus reconciles immediately against live radios: clear the leftover session if Cellular or Wi‑Fi is already up, or restore Cellular Data if it is actually off. Foregrounding does not fire `healIfNeeded` twice, and Locus does not invent `stage=blinked` while the Shortcut is still running. If a Shortcut callback never arrives, a watchdog inspects live network state and recovers instead of leaving **Needs Heal**.
 
 ### Cellular Connect (iOS 27.1+)
@@ -174,9 +174,10 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 
 ### 1.1.7 (17)
 
-- Connect is the only action that starts the cellular Shortcut. Search, map movement, launch, and foreground return do not open Shortcuts or LocalDevVPN.
-- After LocalDevVPN wakes the developer tunnel, Locus leaves LocalDevVPN connected so the location can be set. `td-home` is restored on Stop, or once if the attempt fails.
-- A failed attempt restores Cellular Data and the previous VPN, then stops. Locus does not wait through another daemon retry or relaunch the Shortcut.
+- Connect, or one explicit location selection, starts the cellular flow once. Map panning, launch, and foreground return do not open Shortcuts or LocalDevVPN.
+- If Connect runs before a location is chosen, Locus restores Cellular Data promptly and leaves LocalDevVPN up only until the location is set.
+- After the location is set, Locus disconnects LocalDevVPN and turns `td-home` On Demand back on. `locationd` keeps the simulated coordinate.
+- A failed attempt restores Cellular Data and the previous VPN, then stops. Locus does not relaunch the Shortcut on its own.
 - The build 16 Shortcut files are unchanged. Re-import only if Shortcuts still has the older dashed name **Locus-Cellular-Connect**.
 
 ### 1.1.6 (16)
@@ -203,7 +204,7 @@ xcodebuild -project Locus.xcodeproj -scheme Locus \
 
 - Connect no longer calls `SimulateLocation` while `remotepairingd` is asleep. After selecting a place, Locus runs the Cellular Shortcut instead of immediately showing `device socket io failed`.
 - If the daemon is asleep on OpenWrt, or a keep-VPN blink already failed, Locus escalates to `phase1` so LocalDevVPN takes the slot and wakes the daemon. The existing 4-input Shortcut is unchanged.
-- While spoofing after that handoff, Locus restores Cellular Data only and keeps LocalDevVPN. `restore_vpn` / `td-home` waits until Stop, because switching back to WireGuard drops the developer tunnel.
+- After that handoff, Locus set the location while LocalDevVPN was up, then restored `td-home`. Build 17 keeps that restore, and it waits until the location is set.
 - VPN classification requires a live `utun`. Turning the VPN off in Control Center no longer leaves a stale `Cellular • OpenWrt VPN` badge. Connect and foreground refresh take a fresh interface snapshot.
 
 ### 1.1.6 (12)
